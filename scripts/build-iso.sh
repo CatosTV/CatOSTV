@@ -159,6 +159,9 @@ for b in "${BINARIES[@]}"; do
   install -Dm755 "$ROOT/target/release/$b" "$A/usr/local/bin/$b"
 done
 install -Dm755 "$ROOT/iso-overlay/usr-local-bin-catostv-live-session" "$A/usr/local/bin/catostv-live-session"
+# China networking switch (mirrors + global proxy), see the script header.
+install -Dm755 "$ROOT/iso-overlay/usr-local-bin-catostv-cn" "$A/usr/local/bin/catostv-cn"
+install -Dm644 "$ROOT/iso-overlay/etc-pacman.d-mirrorlist-cn" "$A/usr/share/catostv/mirrorlist.cn"
 install -Dm644 "$ROOT/iso-overlay/etc/greetd/config.toml" "$A/etc/greetd/config.toml"
 install -Dm644 "$ROOT/iso-overlay/root/.config/labwc/rc.xml" "$A/root/.config/labwc/rc.xml"
 install -Dm755 "$ROOT/iso-overlay/root/.config/labwc/autostart" "$A/root/.config/labwc/autostart"

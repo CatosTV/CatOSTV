@@ -454,7 +454,7 @@ pub fn loader_entry(root_uuid: &str, extra: &[&str]) -> String {
 /// `reflector` ranking the mirrors by measured download speed and writing
 /// the live system's mirror list (pacstrap copies it into the target).
 pub fn reflector_cmd() -> Cmd {
-    Cmd::new("reflector")
+    let base = Cmd::new("reflector")
         .args([
             "--protocol",
             "https",
@@ -473,7 +473,13 @@ pub fn reflector_cmd() -> Cmd {
             "--save",
             "/etc/pacman.d/mirrorlist",
         ])
-        .timeout(Duration::from_secs(150))
+        .timeout(Duration::from_secs(150));
+    // `catostv-cn on` leaves a marker: rank the twelve fastest mirrors from
+    // CN hosts only — the world pool wastes install time behind the GFW.
+    if std::path::Path::new("/etc/catostv/cn-mirrors").exists() {
+        return base.args(["--country", "China"]);
+    }
+    base
 }
 
 /// Settings → Debug's SSH (see [`DEBUG_SSH`]): off at every boot, so only

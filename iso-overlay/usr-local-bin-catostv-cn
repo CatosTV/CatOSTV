@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# One-switch China networking mode: domestic Arch package mirrors plus an
+# optional global HTTP proxy for everything that has no CN mirror (the
+# Android image on SourceForge, Aurora/f-droid, Flathub, GitHub releases
+# for CatTube, and OTA). The proxy lands in /etc/environment and systemd's
+# manager environment, so every later curl/pacman/flatpak inherits it.
+#
+#   sudo catostv-cn on [http://host:port]   # enable (proxy optional)
+#   sudo catostv-cn off                     # back to upstream defaults
+#   catostv-cn show
+set -u
+MARKER=/etc/catostv/cn-mirrors
+MIRRORLIST=/etc/pacman.d/mirrorlist
+ENV_FILE=/etc/environment
+
+apply_list() {
+  mkdir -p "$(dirname "$MARKER")" /usr/share/catostv
+  [ -f /usr/share/catostv/mirrorlist.world ] || cp "$MIRRORLIST" /usr/share/catostv/mirrorlist.world
+  cp "$1" "$MIRRORLIST"
+}
+
+case "${1:-show}" in
+on)
+  [ "$(id -u)" = 0 ] || { echo "run as root (sudo catostv-cn ...)" >&2; exit 1; }
+  proxy="${2:-}"
+  apply_list /usr/share/catostv/mirrorlist.cn
+  touch "$MARKER"   # the installer then asks reflector for CN hosts only
+  if [ -n "$proxy" ]; then
+    {
+      echo "http_proxy=$proxy"; echo "https_proxy=$proxy"
+      echo "HTTP_PROXY=$proxy"; echo "HTTPS_PROXY=$proxy"
+      echo "no_proxy=127.0.0.1,localhost,10.0.0.0/8,192.168.0.0/16"
+    } > "$ENV_FILE"
+    systemctl set-environment http_proxy="$proxy" https_proxy="$proxy"
+  fi
+  echo "China mode on. Pacman uses CN mirrors; proxy ${proxy:-not set}."
+  echo "Reboot for every service to pick it up."
+  ;;
+off)
+  [ "$(id -u)" = 0 ] || { echo "run as root (sudo catostv-cn ...)" >&2; exit 1; }
+  rm -f "$MARKER"
+  apply_list /usr/share/catostv/mirrorlist.world
+  : > "$ENV_FILE"
+  systemctl unset-environment http_proxy https_proxy 2>/dev/null || true
+  echo "China mode off; upstream mirror list restored."
+  ;;
+show)
+  [ -f "$MARKER" ] && echo "china-mirrors: on" || echo "china-mirrors: off"
+  grep -E "^(http|https)_proxy=" "$ENV_FILE" 2>/dev/null || echo "proxy: not set"
+  ;;
+*)
+  echo "usage: catostv-cn {on [http://host:port] | off | show}" >&2
+  exit 2
+  ;;
+esac

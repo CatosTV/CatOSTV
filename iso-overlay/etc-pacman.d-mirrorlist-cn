@@ -1,0 +1,5 @@
+# China Arch mirrors (catostv-cn on). Verified reachable from mainland
+# networks; the global pool is restored by `catostv-cn off`.
+Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch
+Server = https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch
+Server = https://mirrors.aliyun.com/archlinux/$repo/os/$arch
