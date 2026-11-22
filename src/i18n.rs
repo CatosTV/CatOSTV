@@ -8,6 +8,13 @@
 
 pub use rust_i18n::t;
 
+/// Translate a whole English sentence used as the key (source-as-key:
+/// no catalogue entry falls back to the key itself, so untranslated
+/// text renders as it always did). Owned return suits display sites.
+pub fn tr(text: &str) -> String {
+    t!(text).to_string()
+}
+
 /// Resolve a `prefs::LANGS` key to a locale and make it active. `"auto"`
 /// follows `LC_ALL`/`LANG` like every other Linux program: Chinese only
 /// when the system says so. Call once after loading preferences, and
@@ -37,6 +44,21 @@ mod tests {
         assert_eq!(&*rust_i18n::locale(), "en");
         apply("zh-CN");
         assert_eq!(&*rust_i18n::locale(), "zh-CN");
+    }
+
+    #[test]
+    fn source_as_key_round_trip() {
+        apply("en");
+        // Untranslated keys fall back to the key itself in either locale.
+        assert_eq!(
+            tr("Some sentence never catalogued"),
+            "Some sentence never catalogued"
+        );
+        apply("zh-CN");
+        assert_eq!(&*tr("Theme"), "主题色");
+        assert_eq!(&*tr("Off"), "关");
+        assert_eq!(&*tr("简体中文"), "简体中文"); // self-names pass through
+        apply("en");
     }
 
     #[test]

@@ -2388,13 +2388,19 @@ fn draw_settings(c: &C, v: &ShellView) {
             settings::RowId::App(i) => v.ctx.apps.get(i),
             _ => None,
         };
+        let title = crate::i18n::tr(&row.title);
+        let value = if accent_row {
+            String::new()
+        } else {
+            crate::i18n::tr(&row.value)
+        };
         widgets::list_row_under_highlight(
             &list,
             rect,
             &ListRow {
-                title: &row.title,
+                title: &title,
                 subtitle,
-                value: if accent_row { "" } else { &row.value },
+                value: &value,
                 kind: Some(kind),
                 icon: if app.is_some() {
                     Some("")
