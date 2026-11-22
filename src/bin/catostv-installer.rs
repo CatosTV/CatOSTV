@@ -114,7 +114,14 @@ impl InstallerApp {
                     "poweroff"
                 };
                 if self.flow.dry_run {
-                    self.flow.notice = Some(format!("Dry run: the PC would {verb} now."));
+                    self.flow.notice = Some(
+                        if effect == Effect::Reboot {
+                            "Dry run: the PC would reboot now."
+                        } else {
+                            "Dry run: the PC would poweroff now."
+                        }
+                        .to_string(),
+                    );
                     return;
                 }
                 self.jobs.spawn(move || {
@@ -140,7 +147,10 @@ impl InstallerApp {
             let old = std::fs::read_to_string(&path).unwrap_or_default();
             let new = keyboard::set_layout_in_environment(&old, &layout);
             if let Err(e) = std::fs::write(&path, new) {
-                return Msg::Notice(format!("Could not set the keyboard: {e}"));
+                return Msg::Notice(
+                    catostv::i18n::tr("Could not set the keyboard: %1")
+                        .replace("%1", &e.to_string()),
+                );
             }
             let _ = SystemRunner.run(&Cmd::new("labwc").arg("--reconfigure"));
             Msg::Notice(String::new())
@@ -188,7 +198,8 @@ impl InstallerApp {
             });
         if let Err(e) = spawned {
             self.flow.on_install_event(InstallEvent::Failed {
-                message: format!("could not start the installer thread: {e}"),
+                message: catostv::i18n::tr("could not start the installer thread: %1")
+                    .replace("%1", &e.to_string()),
                 disk_modified: false,
             });
         }
@@ -283,5 +294,7 @@ impl eframe::App for InstallerApp {
 }
 
 fn main() -> eframe::Result {
+    // No preferences file on the live ISO: follow the system locale.
+    catostv::i18n::apply("auto");
     catostv::run_app("catostv-installer", "Install CatosTV", InstallerApp::new)
 }

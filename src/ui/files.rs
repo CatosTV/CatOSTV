@@ -88,17 +88,18 @@ pub fn draw(c: &C, f: &Files, images: &Images, now: f64) {
         98.0 - 10.0 * (1.0 - k),
         52.0,
         Align2::LEFT_CENTER,
-        "Files",
+        &crate::i18n::tr("Files"),
         22.0,
         theme::rgba(theme::INK, (255.0 * k) as u8),
         Weight::Semibold,
     );
     if let Some(cb) = &f.clipboard {
-        let label = format!(
-            "{} {} · Options → Paste",
-            if cb.cut { "Moving" } else { "Copying" },
-            cb.entry.name
-        );
+        let label = crate::i18n::tr(if cb.cut {
+            "Moving %1 · Options → Paste"
+        } else {
+            "Copying %1 · Options → Paste"
+        })
+        .replace("%1", &cb.entry.name);
         c.text(
             1216.0,
             52.0,
@@ -157,6 +158,7 @@ fn draw_places(c: &C, f: &Files, images: &Images) {
             break;
         }
         let current = i == f.place;
+        let name = crate::i18n::tr(&p.name);
         let t = c.anim(
             ("files-place", i),
             if pane_focus && current { 1.0 } else { 0.0 },
@@ -178,7 +180,7 @@ fn draw_places(c: &C, f: &Files, images: &Images) {
             110.0,
             y + h / 2.0,
             Align2::LEFT_CENTER,
-            &c.fit(&p.name, SIDEBAR_W - 90.0, 17.0, Weight::Semibold),
+            &c.fit(&name, SIDEBAR_W - 90.0, 17.0, Weight::Semibold),
             17.0,
             if current {
                 theme::text()
@@ -197,7 +199,7 @@ fn draw_places(c: &C, f: &Files, images: &Images) {
 
 fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
     // Breadcrumb over the list.
-    let title = f.title();
+    let title = crate::i18n::tr(&f.title());
     c.text(
         LIST_X,
         TOP - 30.0,
@@ -212,17 +214,17 @@ fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
         Scan::Done(v) if !v.is_empty() => {
             let folders = v.iter().filter(|e| e.is_dir()).count();
             let files = v.len() - folders;
-            let plural = |n: usize, one: &str| {
-                if n == 1 {
-                    format!("1 {one}")
-                } else {
-                    format!("{n} {one}s")
-                }
+            let plural = |n: usize, one: &str, many: &str| {
+                crate::i18n::tr(if n == 1 { one } else { many }).replace("%1", &n.to_string())
             };
             match (folders, files) {
-                (0, n) => plural(n, "file"),
-                (n, 0) => plural(n, "folder"),
-                (a, b) => format!("{} · {}", plural(a, "folder"), plural(b, "file")),
+                (0, n) => plural(n, "%1 file", "%1 files"),
+                (n, 0) => plural(n, "%1 folder", "%1 folders"),
+                (a, b) => format!(
+                    "{} · {}",
+                    plural(a, "%1 folder", "%1 folders"),
+                    plural(b, "%1 file", "%1 files")
+                ),
             }
         }
         _ => String::new(),
@@ -242,11 +244,12 @@ fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
             return;
         }
         Scan::Failed(e) => {
+            let e = crate::i18n::tr(e);
             c.text(
                 LIST_X + LIST_W / 2.0,
                 360.0,
                 Align2::CENTER_CENTER,
-                e,
+                &e,
                 18.0,
                 theme::text2(),
                 Weight::Medium,
@@ -258,7 +261,7 @@ fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
                 LIST_X + LIST_W / 2.0,
                 360.0,
                 Align2::CENTER_CENTER,
-                "Empty folder",
+                &crate::i18n::tr("Empty folder"),
                 18.0,
                 theme::text2(),
                 Weight::Medium,
@@ -267,7 +270,7 @@ fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
                 LIST_X + LIST_W / 2.0,
                 392.0,
                 Align2::CENTER_CENTER,
-                "Options makes a folder or pastes here",
+                &crate::i18n::tr("Options makes a folder or pastes here"),
                 14.0,
                 theme::text3(),
                 Weight::Regular,
@@ -334,11 +337,12 @@ fn draw_list(c: &C, f: &Files, images: &Images, now: f64) {
             theme::text3(),
             Weight::Medium,
         );
+        let kind_label = crate::i18n::tr(e.kind.label());
         list.text(
             LIST_X + LIST_W - 130.0,
             y + ROW_H / 2.0,
             Align2::RIGHT_CENTER,
-            e.kind.label(),
+            &kind_label,
             13.0,
             theme::text3(),
             Weight::Regular,
@@ -367,7 +371,7 @@ fn draw_menu(c: &C, f: &Files) {
             let name = f
                 .focused()
                 .map(|e| e.name.clone())
-                .unwrap_or_else(|| f.title());
+                .unwrap_or_else(|| crate::i18n::tr(&f.title()));
             let h = 96.0 + opts.len() as f32 * 58.0;
             let m = widgets::modal(c, 440.0, h);
             let (mx, my) = c.to_design(m.min);
@@ -388,7 +392,8 @@ fn draw_menu(c: &C, f: &Files) {
                 } else {
                     ButtonStyle::Secondary
                 };
-                widgets::button(c, rect, o.label(), style, t);
+                let label = crate::i18n::tr(o.label());
+                widgets::button(c, rect, &label, style, t);
             }
         }
         Some(FilesMenu::ConfirmDelete(sel)) => {
@@ -400,25 +405,33 @@ fn draw_menu(c: &C, f: &Files) {
                 mx + 280.0,
                 my + 56.0,
                 Align2::CENTER_CENTER,
-                &c.fit(&format!("Delete {name}?"), 500.0, 22.0, Weight::Semibold),
+                &c.fit(
+                    &crate::i18n::tr("Delete %1?").replace("%1", name),
+                    500.0,
+                    22.0,
+                    Weight::Semibold,
+                ),
                 22.0,
                 theme::text(),
                 Weight::Semibold,
             );
+            let warn = crate::i18n::tr(if folder {
+                "The folder and everything in it will be gone for good."
+            } else {
+                "It will be gone for good."
+            });
             c.text(
                 mx + 280.0,
                 my + 92.0,
                 Align2::CENTER_CENTER,
-                if folder {
-                    "The folder and everything in it will be gone for good."
-                } else {
-                    "It will be gone for good."
-                },
+                &warn,
                 15.0,
                 theme::text2(),
                 Weight::Regular,
             );
-            for (k, label) in ["Delete", "Keep"].iter().enumerate() {
+            let del = crate::i18n::tr("Delete");
+            let keep = crate::i18n::tr("Keep");
+            for (k, label) in [del.as_str(), keep.as_str()].iter().enumerate() {
                 let t = c.anim(("files-del", k), if k == *sel { 1.0 } else { 0.0 });
                 let rect = c.r(mx + 40.0 + k as f32 * 250.0, my + 134.0, 230.0, 56.0);
                 let style = if k == 0 {
@@ -430,10 +443,10 @@ fn draw_menu(c: &C, f: &Files) {
             }
         }
         Some(FilesMenu::Edit(edit)) => {
-            let title = match &edit.kind {
+            let title = crate::i18n::tr(match &edit.kind {
                 EditKind::Rename(_) => "Rename",
                 EditKind::NewFolder => "New folder",
-            };
+            });
             let panel = c.r(240.0, 70.0, 800.0, 590.0);
             c.scrim();
             c.glass(panel, 32.0);
@@ -441,7 +454,7 @@ fn draw_menu(c: &C, f: &Files) {
                 640.0,
                 118.0,
                 Align2::CENTER_CENTER,
-                title,
+                &title,
                 24.0,
                 theme::text(),
                 Weight::Semibold,
@@ -452,7 +465,7 @@ fn draw_menu(c: &C, f: &Files) {
                 280.0,
                 160.0,
                 720.0,
-                "Name",
+                &crate::i18n::tr("Name"),
                 true,
                 "files-osk",
                 &|_, _| Target::Outside,

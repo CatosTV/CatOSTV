@@ -1639,7 +1639,7 @@ impl ShellApp {
         // In shell.log too: what the TV said is what a report needs.
         eprintln!("catostv: notice: {text}");
         self.toast = Some((
-            text.to_string(),
+            catostv::i18n::tr(text),
             Instant::now() + Duration::from_secs_f64(TOAST_SECS),
         ));
         ctx.request_repaint();
@@ -1952,9 +1952,10 @@ impl ShellApp {
                 self.foreground = Some(app.id.clone());
                 self.show_app(&app.id);
             }
-            Ok(LaunchResult::AlreadyRunning) => {
-                self.show_toast(ctx, &format!("{} is still closing…", app.name))
-            }
+            Ok(LaunchResult::AlreadyRunning) => self.show_toast(
+                ctx,
+                &catostv::i18n::tr("%1 is still closing…").replace("%1", &app.name),
+            ),
             Err(e) => {
                 self.end_launch();
                 self.show_toast(ctx, e.message());
@@ -2111,7 +2112,9 @@ impl ShellApp {
                         android::sync_tv_desktops(&home, &apps, android::is_booted());
                     }
                     match installed {
-                        Ok(Some(app)) => Msg::ApkDone(format!("{} installed", app.name)),
+                        Ok(Some(app)) => {
+                            Msg::ApkDone(catostv::i18n::tr("%1 installed").replace("%1", &app.name))
+                        }
                         Ok(None) => Msg::ApkDone(
                             "Android added no new app. Already installed, or it refused this APK"
                                 .into(),
@@ -2141,7 +2144,10 @@ impl ShellApp {
                         Ok(_) => Msg::Refresh,
                         Err(error) => {
                             eprintln!("catostv: Aurora Store install failed: {error}");
-                            Msg::Toast(format!("Could not install Aurora Store: {error}"))
+                            Msg::Toast(
+                                catostv::i18n::tr("Could not install Aurora Store: %1")
+                                    .replace("%1", &error.to_string()),
+                            )
                         }
                     }
                 }
@@ -2183,13 +2189,20 @@ impl ShellApp {
 
     fn save_prefs(&mut self, ctx: &egui::Context) {
         if let Err(e) = prefs::save(&self.prefs) {
-            self.show_toast(ctx, &format!("Could not save: {e}"));
+            self.show_toast(
+                ctx,
+                &catostv::i18n::tr("Could not save: %1").replace("%1", &e.to_string()),
+            );
         }
     }
 
     fn save_display(&mut self, ctx: &egui::Context) {
         if let Err(e) = display::save_prefs(&self.display) {
-            self.show_toast(ctx, &format!("Could not save display settings: {e}"));
+            self.show_toast(
+                ctx,
+                &catostv::i18n::tr("Could not save display settings: %1")
+                    .replace("%1", &e.to_string()),
+            );
         }
     }
 
@@ -2364,14 +2377,18 @@ impl ShellApp {
                 if wait > 0 {
                     self.shell.on_hidden_pin_error(
                         ticket,
-                        format!("Try again in {wait} seconds"),
+                        catostv::i18n::tr("Try again in %1 seconds")
+                            .replace("%1", &wait.to_string()),
                         false,
                     );
                     return;
                 }
                 let Some(hash) = self.prefs.hidden_pin_hash.clone() else {
-                    self.shell
-                        .on_hidden_pin_error(ticket, "PIN is not configured".into(), false);
+                    self.shell.on_hidden_pin_error(
+                        ticket,
+                        catostv::i18n::tr("PIN is not configured"),
+                        false,
+                    );
                     return;
                 };
                 self.jobs.spawn(move || {
@@ -2393,7 +2410,10 @@ impl ShellApp {
                         self.store_job(app_id, true);
                     }
                     AppSource::Android { package } => {
-                        self.show_toast(ctx, &format!("Removing {}…", app.name));
+                        self.show_toast(
+                            ctx,
+                            &catostv::i18n::tr("Removing %1…").replace("%1", &app.name),
+                        );
                         let home = self.home.clone();
                         self.jobs.spawn(move || {
                             match android::remove_app(&mut SystemRunner, &package) {
@@ -2513,7 +2533,7 @@ impl ShellApp {
                     self.show_toast(ctx, "Close what's playing first, then install the update");
                 } else {
                     self.sys.updates.install = Some(catostv_core::updates::InstallState::Running(
-                        "Starting the update".into(),
+                        catostv::i18n::tr("Starting the update"),
                     ));
                     self.job(|r| r.run_ok(&catostv_core::updates::install_cmd()).map(|_| ()));
                 }
@@ -2605,7 +2625,7 @@ impl ShellApp {
             Effect::VpnUp { uuid, name } => self.jobs.spawn(move || {
                 Msg::VpnDone(
                     catostv_core::vpn::up(&mut SystemRunner, &uuid, &name)
-                        .map(|()| format!("VPN on: {name}"))
+                        .map(|()| catostv::i18n::tr("VPN on: %1").replace("%1", &name))
                         .map_err(|e| e.to_string()),
                 )
             }),
@@ -2632,7 +2652,10 @@ impl ShellApp {
                 let scratch = catostv_core::env::runtime_dir();
                 Msg::VpnDone(
                     catostv_core::vpn::import(&mut SystemRunner, &path, &scratch)
-                        .map(|name| format!("Added {name}. Turn it on in the list"))
+                        .map(|name| {
+                            catostv::i18n::tr("Added %1. Turn it on in the list")
+                                .replace("%1", &name)
+                        })
                         .map_err(|e| e.to_string()),
                 )
             }),
@@ -2710,7 +2733,10 @@ impl ShellApp {
                 self.prefs.cast_enabled = on;
                 if let Err(e) = prefs::save(&self.prefs) {
                     self.prefs.cast_enabled = old;
-                    self.show_toast(ctx, &format!("Could not save: {e}"));
+                    self.show_toast(
+                        ctx,
+                        &catostv::i18n::tr("Could not save: %1").replace("%1", &e.to_string()),
+                    );
                 }
             }
             Effect::SetTheme(choice) => {
@@ -2828,7 +2854,11 @@ impl ShellApp {
                     })
                 };
                 if let Err(e) = written {
-                    self.show_toast(ctx, &format!("Could not switch HDR: {e}"));
+                    self.show_toast(
+                        ctx,
+                        &catostv::i18n::tr("Could not switch HDR: %1")
+                            .replace("%1", &e.to_string()),
+                    );
                     return;
                 }
                 if self.appliance {
@@ -2849,7 +2879,10 @@ impl ShellApp {
             Effect::KeepHdr => {
                 self.confirm_deadline = None;
                 if let Err(e) = std::fs::write(prefs::hdr_flag_path(), "1\n") {
-                    self.show_toast(ctx, &format!("Could not keep HDR: {e}"));
+                    self.show_toast(
+                        ctx,
+                        &catostv::i18n::tr("Could not keep HDR: %1").replace("%1", &e.to_string()),
+                    );
                 }
             }
             Effect::StoreSearch(q) => self.jobs.spawn(move || {
@@ -2876,7 +2909,7 @@ impl ShellApp {
                         .map_err(|e| e.to_string())
                         .and_then(|xml| {
                             flatpak::parse_app_details(&xml, &id)
-                                .ok_or_else(|| "No details for this app yet".to_string())
+                                .ok_or_else(|| catostv::i18n::tr("No details for this app yet"))
                         });
                     Msg::StoreDetails(id, res)
                 });
@@ -2928,7 +2961,10 @@ impl ShellApp {
             }
             Effect::InstallApk(path) => {
                 let file = path.rsplit('/').next().unwrap_or(&path).to_string();
-                self.show_toast(ctx, &format!("Installing {file}…"));
+                self.show_toast(
+                    ctx,
+                    &catostv::i18n::tr("Installing %1…").replace("%1", &file),
+                );
                 self.android(ctx, AndroidTask::InstallApk(path));
             }
             Effect::AndroidOpenStore => self.android(ctx, AndroidTask::OpenAurora),
@@ -3093,7 +3129,7 @@ impl ShellApp {
                 let r = if p.is_dir() {
                     Ok(files::list_dir(p))
                 } else {
-                    Err("This folder is gone".to_string())
+                    Err(catostv::i18n::tr("This folder is gone"))
                 };
                 Msg::FilesListed(dir, r)
             }),
@@ -3156,7 +3192,10 @@ impl ShellApp {
             }
             FilesEffect::InstallApk(path) => {
                 let file = path.rsplit('/').next().unwrap_or(&path).to_string();
-                self.show_toast(ctx, &format!("Installing {file}…"));
+                self.show_toast(
+                    ctx,
+                    &catostv::i18n::tr("Installing %1…").replace("%1", &file),
+                );
                 self.android(ctx, AndroidTask::InstallApk(path));
             }
             FilesEffect::Delete(path) => {
@@ -3181,7 +3220,9 @@ impl ShellApp {
                 let to = p.with_file_name(new_name.trim());
                 self.files_job(ctx, move || {
                     if to.exists() {
-                        return Err(std::io::Error::other("A file with that name exists"));
+                        return Err(std::io::Error::other(catostv::i18n::tr(
+                            "A file with that name exists",
+                        )));
                     }
                     std::fs::rename(&p, &to)
                 });
@@ -3213,11 +3254,16 @@ impl ShellApp {
                 if cut && !files::writable(&self.home, &src) {
                     return self.show_toast(ctx, "This cannot be moved from here");
                 }
-                let verb = if cut { "Moving" } else { "Copying" };
-                self.show_toast(ctx, &format!("{verb} {}…", name.to_string_lossy()));
+                self.show_toast(
+                    ctx,
+                    &catostv::i18n::tr(if cut { "Moving %1…" } else { "Copying %1…" })
+                        .replace("%1", &name.to_string_lossy()),
+                );
                 self.files_job(ctx, move || {
                     if dest.exists() {
-                        return Err(std::io::Error::other("A file with that name exists"));
+                        return Err(std::io::Error::other(catostv::i18n::tr(
+                            "A file with that name exists",
+                        )));
                     }
                     if cut && std::fs::rename(&src, &dest).is_ok() {
                         return Ok(());
@@ -3235,10 +3281,8 @@ impl ShellApp {
             }
             FilesEffect::CannotOpen(entry) => self.show_toast(
                 ctx,
-                &format!(
-                    "Nothing on the TV opens {} files",
-                    entry.kind.label().to_lowercase()
-                ),
+                &catostv::i18n::tr("Nothing on the TV opens %1 files")
+                    .replace("%1", &entry.kind.label().to_lowercase()),
             ),
         }
     }
@@ -3288,7 +3332,10 @@ impl ShellApp {
     fn save_accounts(&mut self, ctx: &egui::Context) {
         catfyn::remember_accounts(&self.media.accounts);
         if let Err(e) = jf::save_accounts(&self.home, &self.media.accounts) {
-            self.show_toast(ctx, &format!("Could not save the account: {e}"));
+            self.show_toast(
+                ctx,
+                &catostv::i18n::tr("Could not save the account: %1").replace("%1", &e.to_string()),
+            );
         }
     }
 
@@ -3332,9 +3379,9 @@ impl ShellApp {
                     while wait.load(Ordering::SeqCst) == generation {
                         std::thread::sleep(Duration::from_secs(2));
                         if started.elapsed() > Duration::from_secs(14 * 60) {
-                            return send(Msg::FinPlexPin(Err(
-                                "The code expired. Press OK for a new one".into(),
-                            )));
+                            return send(Msg::FinPlexPin(Err(catostv::i18n::tr(
+                                "The code expired. Press OK for a new one",
+                            ))));
                         }
                         if wait.load(Ordering::SeqCst) != generation {
                             return;
@@ -4139,9 +4186,10 @@ impl ShellApp {
                             self.android(ctx, AndroidTask::InstallAurora);
                         }
                     }
-                    Err(error) => {
-                        self.show_toast(ctx, &format!("Could not restart Android: {error}"))
-                    }
+                    Err(error) => self.show_toast(
+                        ctx,
+                        &catostv::i18n::tr("Could not restart Android: %1").replace("%1", &error),
+                    ),
                 }
                 self.refresh_soon();
             }
@@ -4156,7 +4204,8 @@ impl ShellApp {
                 self.shell.go_home();
                 self.show_toast(
                     ctx,
-                    &format!("Android didn't show {name}. Try opening it again"),
+                    &catostv::i18n::tr("Android didn't show %1. Try opening it again")
+                        .replace("%1", &name),
                 );
             }
             Msg::AndroidScreenRestart => {
@@ -4198,9 +4247,10 @@ impl ShellApp {
                     Ok(false) => self.shell.on_hidden_pin_error(
                         ticket,
                         if wait > 0 {
-                            format!("Try again in {wait} seconds")
+                            catostv::i18n::tr("Try again in %1 seconds")
+                                .replace("%1", &wait.to_string())
                         } else {
-                            "Incorrect PIN".into()
+                            catostv::i18n::tr("Incorrect PIN")
                         },
                         false,
                     ),
@@ -4220,7 +4270,7 @@ impl ShellApp {
                             } else {
                                 self.shell.on_hidden_pin_error(
                                     ticket,
-                                    "Could not save PIN".into(),
+                                    catostv::i18n::tr("Could not save PIN"),
                                     true,
                                 );
                             }
@@ -4249,7 +4299,10 @@ impl ShellApp {
             && self.sys.updates.install != st
             && self.restart_after_update.is_none()
         {
-            self.show_toast(ctx, &format!("Updated to {v}. Restarting the interface"));
+            self.show_toast(
+                ctx,
+                &catostv::i18n::tr("Updated to %1. Restarting the interface").replace("%1", v),
+            );
             self.restart_after_update = Some(Instant::now());
         }
     }

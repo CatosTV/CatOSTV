@@ -44,11 +44,12 @@ pub fn draw(c: &C, f: &Installer, now: f64) {
     }
     if let Some(n) = &f.notice {
         let ok = n.starts_with("Connected");
+        let n = crate::i18n::tr(n);
         c.text(
             X0,
             652.0,
             Align2::LEFT_CENTER,
-            &c.fit(n, MAIN_W, 15.0, Weight::Medium),
+            &c.fit(&n, MAIN_W, 15.0, Weight::Medium),
             15.0,
             if ok {
                 theme::rgb(theme::SUCCESS)
@@ -127,7 +128,8 @@ fn draw_sidebar(c: &C, f: &Installer) {
                 },
             );
         }
-        c.text(100.0, y, Align2::LEFT_CENTER, name, 16.0, ink, w);
+        let name = crate::i18n::tr(name);
+        c.text(100.0, y, Align2::LEFT_CENTER, &name, 16.0, ink, w);
     }
     if f.dry_run {
         let b = c.r(56.0, 628.0, 220.0, 36.0);
@@ -136,7 +138,7 @@ fn draw_sidebar(c: &C, f: &Installer) {
             166.0,
             646.0,
             Align2::CENTER_CENTER,
-            "Dry run · no disk is erased",
+            &crate::i18n::tr("Dry run · no disk is erased"),
             12.5,
             theme::rgb(theme::WARNING),
             Weight::Semibold,
@@ -212,7 +214,7 @@ fn draw_welcome(c: &C, f: &Installer, _now: f64) {
         X0,
         218.0,
         Align2::LEFT_TOP,
-        "Install CatosTV",
+        &crate::i18n::tr("Install CatosTV"),
         44.0,
         theme::text(),
         Weight::Semibold,
@@ -221,7 +223,7 @@ fn draw_welcome(c: &C, f: &Installer, _now: f64) {
         X0,
         282.0,
         Align2::LEFT_TOP,
-        "Connect to the internet, then choose a disk.",
+        &crate::i18n::tr("Connect to the internet, then choose a disk."),
         18.0,
         theme::text2(),
         Weight::Regular,
@@ -229,8 +231,8 @@ fn draw_welcome(c: &C, f: &Installer, _now: f64) {
     two_buttons(
         c,
         f,
-        ("Continue", ButtonStyle::Filled),
-        ("Power off", ButtonStyle::Text),
+        (&crate::i18n::tr("Continue"), ButtonStyle::Filled),
+        (&crate::i18n::tr("Power off"), ButtonStyle::Text),
         360.0,
         f.choice,
     );
@@ -259,7 +261,7 @@ fn list_rows(
 }
 
 fn draw_keyboard(c: &C, f: &Installer) {
-    title(c, "Pick your keyboard", "");
+    title(c, &crate::i18n::tr("Pick your keyboard"), "");
     let rows: Vec<ListRow> = keyboard::LAYOUTS
         .iter()
         .map(|(_, name, _)| ListRow::simple(name))
@@ -271,7 +273,7 @@ fn draw_keyboard(c: &C, f: &Installer) {
         bx,
         150.0,
         Align2::LEFT_CENTER,
-        "Test it here",
+        &crate::i18n::tr("Test it here"),
         15.0,
         theme::text3(),
         Weight::Medium,
@@ -298,13 +300,14 @@ fn draw_keyboard(c: &C, f: &Installer) {
 }
 
 fn draw_network(c: &C, f: &Installer, now: f64) {
-    title(c, "Get online", "");
+    title(c, &crate::i18n::tr("Get online"), "");
     let (label, col) = if f.online {
         ("Connected", theme::SUCCESS)
     } else {
         ("Not connected", theme::WARNING)
     };
-    let tw = c.text_width(label, 14.0, Weight::Semibold);
+    let label = crate::i18n::tr(label);
+    let tw = c.text_width(&label, 14.0, Weight::Semibold);
     let pill = c.r(X0, 128.0, tw + 40.0, 30.0);
     c.fill(pill, 15.0, theme::rgba(col, 36));
     c.circle(X0 + 16.0, 143.0, 4.5, theme::rgb(col));
@@ -312,17 +315,17 @@ fn draw_network(c: &C, f: &Installer, now: f64) {
         X0 + 28.0,
         143.0,
         Align2::LEFT_CENTER,
-        label,
+        &label,
         14.0,
         theme::rgb(col),
         Weight::Semibold,
     );
     let status = match &f.wifi {
-        Scan::Busy => "Searching for Wi-Fi…".to_string(),
-        Scan::Failed(e) => e.clone(),
+        Scan::Busy => crate::i18n::tr("Searching for Wi-Fi…"),
+        Scan::Failed(e) => crate::i18n::tr(e),
         // Online already (a cable): nothing to ask for.
         Scan::Done(v) if v.is_empty() && f.online => String::new(),
-        Scan::Done(v) if v.is_empty() => "No Wi-Fi networks. Plug in a cable".into(),
+        Scan::Done(v) if v.is_empty() => crate::i18n::tr("No Wi-Fi networks. Plug in a cable"),
         _ => String::new(),
     };
     let busy = matches!(f.wifi, Scan::Busy);
@@ -340,14 +343,18 @@ fn draw_network(c: &C, f: &Installer, now: f64) {
         Weight::Regular,
     );
     let nets = f.wifi.items();
-    let subs: Vec<&str> = nets
+    let subs: Vec<String> = nets
         .iter()
-        .map(|n| match (n.in_use, n.secure) {
-            (true, _) => "Connected",
-            (false, true) => "Secured",
-            (false, false) => "Open",
+        .map(|n| {
+            crate::i18n::tr(match (n.in_use, n.secure) {
+                (true, _) => "Connected",
+                (false, true) => "Secured",
+                (false, false) => "Open",
+            })
         })
         .collect();
+    let again = crate::i18n::tr("Search again");
+    let cont = crate::i18n::tr("Continue");
     let mut rows: Vec<ListRow> = nets
         .iter()
         .zip(&subs)
@@ -360,13 +367,13 @@ fn draw_network(c: &C, f: &Installer, now: f64) {
     rows.push(ListRow {
         icon: Some("refresh"),
         kind: Some(RowKind::Action),
-        ..ListRow::simple("Search again")
+        ..ListRow::simple(&again)
     });
     rows.push(ListRow {
         icon: Some("chevron"),
         kind: Some(RowKind::Action),
         disabled: !f.online && !f.dry_run,
-        ..ListRow::simple("Continue")
+        ..ListRow::simple(&cont)
     });
     list_rows(c, "net", X0, 180.0, MAIN_W, &rows, f.net_index, 7, 56.0);
 }
@@ -374,7 +381,12 @@ fn draw_network(c: &C, f: &Installer, now: f64) {
 fn draw_password(c: &C, f: &Installer) {
     title(
         c,
-        &c.fit(&format!("Join {}", f.ssid), MAIN_W, 34.0, Weight::Semibold),
+        &c.fit(
+            &crate::i18n::tr("Join %1").replace("%1", &f.ssid),
+            MAIN_W,
+            34.0,
+            Weight::Semibold,
+        ),
         "",
     );
     widgets::keyboard(
@@ -383,7 +395,7 @@ fn draw_password(c: &C, f: &Installer) {
         X0,
         140.0,
         MAIN_W,
-        "Wi-Fi password",
+        &crate::i18n::tr("Wi-Fi password"),
         f.connecting.is_none(),
         "inst-osk",
         &|r, col| Target::Key(r, col),
@@ -393,14 +405,14 @@ fn draw_password(c: &C, f: &Installer) {
 fn draw_disks(c: &C, f: &Installer, now: f64) {
     title(
         c,
-        "Where should CatosTV live?",
-        "This disk will be wiped clean.",
+        &crate::i18n::tr("Where should CatosTV live?"),
+        &crate::i18n::tr("This disk will be wiped clean."),
     );
     let disks = f.disks.items();
     let status = match &f.disks {
-        Scan::Busy => Some("Looking for disks…".to_string()),
-        Scan::Failed(e) => Some(format!("Could not list disks: {e}")),
-        Scan::Done(v) if v.is_empty() => Some("No disks found".to_string()),
+        Scan::Busy => Some(crate::i18n::tr("Looking for disks…")),
+        Scan::Failed(e) => Some(crate::i18n::tr("Could not list disks: %1").replace("%1", e)),
+        Scan::Done(v) if v.is_empty() => Some(crate::i18n::tr("No disks found")),
         _ => None,
     };
     if let Some(s) = status {
@@ -429,13 +441,14 @@ fn draw_disks(c: &C, f: &Installer, now: f64) {
         let tt = t(c, ("disk", k), f.disk_index == k);
         if k == disks.len() {
             let rect = c.r(X0, y, MAIN_W, 52.0);
+            let again = crate::i18n::tr("Search again");
             widgets::list_row(
                 c,
                 rect,
                 &ListRow {
                     icon: Some("refresh"),
                     kind: Some(RowKind::Action),
-                    ..ListRow::simple("Search again")
+                    ..ListRow::simple(&again)
                 },
                 tt,
             );
@@ -468,11 +481,19 @@ fn draw_disks(c: &C, f: &Installer, now: f64) {
         );
         let (line, color) = match &d.blocked {
             Some(reason) => (
-                format!("{} · {reason}", d.detail()),
+                format!("{} · {}", d.detail(), crate::i18n::tr(reason)),
                 theme::rgb(theme::DANGER),
             ),
             None if !d.warnings.is_empty() => (
-                format!("{} · {}", d.detail(), d.warnings.join(" · ")),
+                format!(
+                    "{} · {}",
+                    d.detail(),
+                    d.warnings
+                        .iter()
+                        .map(|w| crate::i18n::tr(w))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                ),
                 theme::rgb(theme::WARNING),
             ),
             None => (d.detail(), theme::text3()),
@@ -491,7 +512,7 @@ fn draw_disks(c: &C, f: &Installer, now: f64) {
 }
 
 fn draw_timezone(c: &C, f: &Installer) {
-    title(c, "Your time zone", "");
+    title(c, &crate::i18n::tr("Your time zone"), "");
     let labels: Vec<String> = timezone::COMMON
         .iter()
         .map(|z| z.replace('_', " "))
@@ -507,7 +528,7 @@ fn draw_timezone(c: &C, f: &Installer) {
 }
 
 fn draw_confirm(c: &C, f: &Installer) {
-    title(c, "Review installation", "");
+    title(c, &crate::i18n::tr("Review installation"), "");
     if let Some(disk) = f.selected_disk() {
         let target = c.r(X0, 140.0, MAIN_W, 120.0);
         c.fill(target, 18.0, theme::rgb((38, 40, 51)));
@@ -516,7 +537,7 @@ fn draw_confirm(c: &C, f: &Installer) {
             X0 + 72.0,
             166.0,
             Align2::LEFT_CENTER,
-            "Target disk",
+            &crate::i18n::tr("Target disk"),
             14.0,
             theme::text2(),
             Weight::Medium,
@@ -543,12 +564,17 @@ fn draw_confirm(c: &C, f: &Installer) {
             X0,
             290.0,
             Align2::LEFT_CENTER,
-            "All data on this disk will be erased.",
+            &crate::i18n::tr("All data on this disk will be erased."),
             17.0,
             theme::rgb((242, 184, 181)),
             Weight::Semibold,
         );
-        let warnings = disk.warnings.join(" · ");
+        let warnings = disk
+            .warnings
+            .iter()
+            .map(|w| crate::i18n::tr(w))
+            .collect::<Vec<_>>()
+            .join(" · ");
         if !warnings.is_empty() {
             c.text(
                 X0,
@@ -561,11 +587,13 @@ fn draw_confirm(c: &C, f: &Installer) {
             );
         }
     }
+    let tz_label = crate::i18n::tr("Time zone");
+    let kb_label = crate::i18n::tr("Keyboard");
     for (x, label, value) in [
-        (X0, "Time zone", f.timezone().replace('_', " ")),
+        (X0, tz_label.as_str(), f.timezone().replace('_', " ")),
         (
             X0 + 420.0,
-            "Keyboard",
+            kb_label.as_str(),
             keyboard::label(f.keyboard()).to_owned(),
         ),
     ] {
@@ -592,16 +620,17 @@ fn draw_confirm(c: &C, f: &Installer) {
         X0,
         446.0,
         Align2::LEFT_CENTER,
-        "Graphics driver",
+        &crate::i18n::tr("Graphics driver"),
         14.0,
         theme::text2(),
         Weight::Medium,
     );
+    let summary = crate::i18n::tr(&f.drivers().summary);
     c.text(
         X0,
         475.0,
         Align2::LEFT_CENTER,
-        &c.fit(&f.drivers().summary, MAIN_W - 180.0, 18.0, Weight::Medium),
+        &c.fit(&summary, MAIN_W - 180.0, 18.0, Weight::Medium),
         18.0,
         theme::text(),
         Weight::Medium,
@@ -610,16 +639,18 @@ fn draw_confirm(c: &C, f: &Installer) {
     button(
         c,
         graphics,
-        "Change",
+        &crate::i18n::tr("Change"),
         ButtonStyle::Text,
         t(c, "installed-graphics", f.confirm_index == 2),
     );
     c.hit(graphics, Target::Item(2));
+    let back = crate::i18n::tr("Back");
+    let erase = crate::i18n::tr("Erase disk and install");
     for (index, label, style, width, x) in [
-        (0, "Back", ButtonStyle::Tonal, 140.0, X0),
+        (0, back.as_str(), ButtonStyle::Tonal, 140.0, X0),
         (
             1,
-            "Erase disk and install",
+            erase.as_str(),
             ButtonStyle::Danger,
             280.0,
             X0 + MAIN_W - 280.0,
@@ -638,31 +669,29 @@ fn draw_confirm(c: &C, f: &Installer) {
 }
 
 fn draw_installing(c: &C, f: &Installer, now: f64) {
-    title(c, "Installing CatosTV", "");
+    title(c, &crate::i18n::tr("Installing CatosTV"), "");
     let p = &f.progress;
     widgets::spinner(c, X0 + 30.0, 246.0, 26.0, now);
     let label = if p.label.is_empty() {
-        "Preparing installation"
+        crate::i18n::tr("Preparing installation")
     } else {
-        p.label.as_str()
+        crate::i18n::tr(&p.label)
     };
     c.text(
         X0 + 80.0,
         232.0,
         Align2::LEFT_CENTER,
-        &c.fit(label, MAIN_W - 200.0, 22.0, Weight::Semibold),
+        &c.fit(&label, MAIN_W - 200.0, 22.0, Weight::Semibold),
         22.0,
         theme::text(),
         Weight::Semibold,
     );
     let detail = if p.detail.is_empty() {
-        format!(
-            "Step {} of {}",
-            (p.index + 1).min(p.total.max(1)),
-            p.total.max(1)
-        )
+        crate::i18n::tr("Step %1 of %2")
+            .replace("%1", &(p.index + 1).min(p.total.max(1)).to_string())
+            .replace("%2", &p.total.max(1).to_string())
     } else {
-        p.detail.clone()
+        crate::i18n::tr(&p.detail)
     };
     c.text(
         X0 + 80.0,
@@ -688,12 +717,13 @@ fn draw_installing(c: &C, f: &Installer, now: f64) {
     let mut y = 372.0;
     let shown = p.done.len().saturating_sub(5);
     for label in &p.done[shown..] {
+        let label = crate::i18n::tr(label);
         icons::draw(c, "check", X0 + 12.0, y, 16.0, theme::rgb(theme::SUCCESS));
         c.text(
             X0 + 40.0,
             y,
             Align2::LEFT_CENTER,
-            &c.fit(label, MAIN_W - 60.0, 16.0, Weight::Regular),
+            &c.fit(&label, MAIN_W - 60.0, 16.0, Weight::Regular),
             16.0,
             theme::text2(),
             Weight::Regular,
@@ -702,28 +732,32 @@ fn draw_installing(c: &C, f: &Installer, now: f64) {
     }
     let left = p.total.saturating_sub(p.index + 1);
     if left > 0 {
+        let more = crate::i18n::tr(if left == 1 {
+            "%1 more step after this one"
+        } else {
+            "%1 more steps after this one"
+        })
+        .replace("%1", &left.to_string());
         c.text(
             X0 + 40.0,
             y,
             Align2::LEFT_CENTER,
-            &format!(
-                "{left} more {} after this one",
-                if left == 1 { "step" } else { "steps" }
-            ),
+            &more,
             15.0,
             theme::text3(),
             Weight::Regular,
         );
     }
+    let note = if f.dry_run {
+        crate::i18n::tr("Dry run: commands are only simulated.")
+    } else {
+        crate::i18n::tr("Keep the USB drive connected.")
+    };
     c.text(
         X0,
         596.0,
         Align2::LEFT_CENTER,
-        if f.dry_run {
-            "Dry run: commands are only simulated."
-        } else {
-            "Keep the USB drive connected."
-        },
+        &note,
         15.0,
         if f.dry_run {
             theme::rgb(theme::WARNING)
@@ -737,8 +771,8 @@ fn draw_installing(c: &C, f: &Installer, now: f64) {
 fn draw_done(c: &C, f: &Installer) {
     title(
         c,
-        "Installation complete",
-        "Remove the USB drive and restart.",
+        &crate::i18n::tr("Installation complete"),
+        &crate::i18n::tr("Remove the USB drive and restart."),
     );
     let card = c.r(X0, 168.0, MAIN_W, 372.0);
     c.fill(card, 22.0, theme::rgba(theme::BLACK, 70));
@@ -747,16 +781,17 @@ fn draw_done(c: &C, f: &Installer) {
     two_buttons(
         c,
         f,
-        ("Restart", ButtonStyle::Filled),
-        ("Power off", ButtonStyle::Text),
+        (&crate::i18n::tr("Restart"), ButtonStyle::Filled),
+        (&crate::i18n::tr("Power off"), ButtonStyle::Text),
         568.0,
         f.choice,
     );
 }
 
 fn draw_failed(c: &C, f: &Installer) {
-    title(c, "Installation stopped", "");
+    title(c, &crate::i18n::tr("Installation stopped"), "");
     let (msg, modified) = f.failure.clone().unwrap_or_default();
+    let msg = crate::i18n::tr(&msg);
     let box_r = c.r(X0, 140.0, MAIN_W, 150.0);
     c.fill(box_r, 18.0, theme::rgba(theme::DANGER, 28));
     c.outline(box_r, 18.0, 1.0, theme::rgba(theme::DANGER, 90));
@@ -769,25 +804,26 @@ fn draw_failed(c: &C, f: &Installer) {
         theme::rgb(theme::DANGER),
         Weight::Medium,
     );
-    let state = if modified {
+    let state = crate::i18n::tr(if modified {
         "The disk was partly written. Try again on the same or another disk."
     } else {
         "Nothing on your disks was changed."
-    };
+    });
     c.text(
         X0,
         316.0,
         Align2::LEFT_TOP,
-        state,
+        &state,
         16.0,
         theme::text(),
         Weight::Regular,
     );
+    let log = crate::i18n::tr("Log: %1").replace("%1", install::LOG_PATH);
     c.text(
         X0,
         346.0,
         Align2::LEFT_TOP,
-        &format!("Log: {}", install::LOG_PATH),
+        &log,
         14.0,
         theme::text3(),
         Weight::Regular,
@@ -795,8 +831,8 @@ fn draw_failed(c: &C, f: &Installer) {
     two_buttons(
         c,
         f,
-        ("Try again", ButtonStyle::Filled),
-        ("Power off", ButtonStyle::Text),
+        (&crate::i18n::tr("Try again"), ButtonStyle::Filled),
+        (&crate::i18n::tr("Power off"), ButtonStyle::Text),
         400.0,
         f.choice,
     );
