@@ -23,6 +23,14 @@ pub const ACCENTS: &[(&str, &str)] = &[
 
 pub const DEFAULT_ACCENT: &str = "violet";
 
+/// Interface languages: `(key, label)`. The label always shows in its own
+/// language. `auto` follows the system locale; the catalogue keys and the
+/// runtime switching live in the GUI crate (`src/i18n.rs`), this crate only
+/// stores the choice. Labels stay untranslated by design (self-names).
+pub const LANGS: &[(&str, &str)] = &[("auto", "Auto"), ("en", "English"), ("zh-CN", "简体中文")];
+
+pub const DEFAULT_LANG: &str = "auto";
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
     #[default]
@@ -74,6 +82,8 @@ pub struct UiPrefs {
     pub theme: Theme,
     /// One of [`ACCENTS`] (names). Unknown values fall back to the default.
     pub accent: String,
+    /// One of [`LANGS`] (keys). Unknown values fall back to `auto`.
+    pub lang: String,
     /// The one-time key guide has been shown on this TV.
     pub key_guide_seen: bool,
     /// Clock shows 24-hour time (`false` → 12-hour with AM/PM).
@@ -167,6 +177,7 @@ impl Default for UiPrefs {
         Self {
             theme: Theme::default(),
             accent: DEFAULT_ACCENT.into(),
+            lang: DEFAULT_LANG.into(),
             key_guide_seen: false,
             clock_24h: true,
             cast_enabled: true,
@@ -193,6 +204,21 @@ impl Default for UiPrefs {
 /// Index of `name` in [`ACCENTS`] (0 when unknown).
 pub fn accent_index(name: &str) -> usize {
     ACCENTS.iter().position(|(n, _)| *n == name).unwrap_or(0)
+}
+
+/// The language label of a [`LANGS`] key ("auto" shows as "Auto").
+pub fn language_label(key: &str) -> &'static str {
+    LANGS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, l)| *l)
+        .unwrap_or(LANGS[0].1)
+}
+
+/// The language `delta` steps away from `key`, wrapping around.
+pub fn cycle_lang(key: &str, delta: i32) -> &'static str {
+    let i = LANGS.iter().position(|(k, _)| *k == key).unwrap_or(0);
+    LANGS[(i as i32 + delta).rem_euclid(LANGS.len() as i32) as usize].0
 }
 
 /// The accent `delta` steps away from `name`, wrapping around.
@@ -273,6 +299,7 @@ impl UiPrefs {
             match k.trim() {
                 "theme" => p.theme = Theme::from_key(v),
                 "accent" if ACCENTS.iter().any(|(n, _)| *n == v) => p.accent = v.into(),
+                "lang" if LANGS.iter().any(|(k, _)| *k == v) => p.lang = v.into(),
                 "key_guide_seen" => p.key_guide_seen = v == "true",
                 "clock_24h" => p.clock_24h = v != "false",
                 "cast_enabled" => p.cast_enabled = v != "false",
@@ -350,6 +377,7 @@ impl UiPrefs {
         );
         s.push_str(&format!("android_variant = {}\n", self.android_variant));
         s.push_str(&format!("theme = {}\n", self.theme.key()));
+        s.push_str(&format!("lang = {}\n", self.lang));
         s.push_str(&format!("cast_enabled = {}\n", self.cast_enabled));
         s.push_str(&format!("home_background = {}\n", self.home_background));
         s.push_str(&format!(
@@ -494,11 +522,13 @@ mod tests {
     fn round_trip_and_junk() {
         assert_eq!(UiPrefs::from_conf("accent = teal\n").theme, Theme::Glassy);
         assert_eq!(UiPrefs::from_conf("theme = unknown\n").theme, Theme::Glassy);
+        assert_eq!(UiPrefs::from_conf("lang = fr\n").lang, "auto");
         assert!(UiPrefs::from_conf("").cast_enabled);
         assert!(UiPrefs::from_conf("cast_enabled = junk\n").cast_enabled);
         let p = UiPrefs {
             theme: Theme::Flat,
             accent: "teal".into(),
+            lang: "zh-CN".into(),
             key_guide_seen: true,
             clock_24h: false,
             cast_enabled: false,

@@ -1133,6 +1133,7 @@ impl ShellApp {
         }
         theme::setup(&cc.egui_ctx);
         let mut prefs = prefs::load();
+        catostv::i18n::apply(&prefs.lang);
         // HDR lasts until the next reboot only (runtime flag).
         prefs.hdr = prefs::hdr_flag_path().exists();
         theme::set_accent(&prefs.accent);
@@ -2693,6 +2694,11 @@ impl ShellApp {
             Effect::SetAccent(name) => {
                 theme::set_accent(&name);
                 self.prefs.accent = name;
+                self.save_prefs(ctx);
+            }
+            Effect::SetLang(name) => {
+                catostv::i18n::apply(&name);
+                self.prefs.lang = name;
                 self.save_prefs(ctx);
             }
             Effect::SetClock24(on) => {

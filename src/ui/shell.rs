@@ -2164,6 +2164,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::Volume | R::AudioOutput | R::HdmiAudio => "speaker",
         R::Mute => "muted",
         R::Accent | R::Theme => "palette",
+        R::Language => "globe",
         R::App(_) => return None,
         R::AppSearch => "search",
         R::HiddenApps => "lock",

@@ -1015,6 +1015,7 @@ pub enum Effect {
     SetSink(u32),
     ApplyHdmiProfile,
     SetAccent(String),
+    SetLang(String),
     SetTheme(prefs::Theme),
     SetClock24(bool),
     SetCastEnabled(bool),
@@ -2581,6 +2582,9 @@ impl Shell {
             }
             RowId::Accent => Some(vec![Effect::SetAccent(
                 prefs::cycle_accent(&ctx.prefs.accent, delta).to_string(),
+            )]),
+            RowId::Language => Some(vec![Effect::SetLang(
+                prefs::cycle_lang(&ctx.prefs.lang, delta).to_string(),
             )]),
             RowId::Theme => Some(vec![Effect::SetTheme(ctx.prefs.theme.other())]),
             RowId::ClockFormat => Some(vec![Effect::SetClock24(!ctx.prefs.clock_24h)]),
