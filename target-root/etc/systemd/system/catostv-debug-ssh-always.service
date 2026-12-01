@@ -1,0 +1,6 @@
+[Unit]
+Description=CatosTV: keep Debug SSH on after restart
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/catostv/debug-ssh always

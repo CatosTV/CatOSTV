@@ -1,39 +1,49 @@
 #!/usr/bin/env bash
-# CatosTV Settings → Debug: SSH for development. Run as root:
-#   debug-ssh on    catostv-debug-ssh-on.service (the Debug page)
-#   debug-ssh off   catostv-debug-ssh-off.service, and at every boot
-#                   (catostv-debug-boot.service): Debug SSH never survives
-#                   a restart.
-# On: sshd runs until the next boot (never enabled), only `catostv` (and
-# the old `ok` login until it is removed) may log in, never root; the TV
-# account gets the default password `catostv` the first time (shown on
-# the Debug page until changed) and may use sudo with its password while
-# SSH is on (global timestamp, so scripts/deploy.sh unlocks it once).
+# The boot unit restores SSH only if Always on was selected.
 set -euo pipefail
 SUDOERS=/etc/sudoers.d/91-catostv-debug
 SSHD_CONF=/etc/ssh/sshd_config.d/50-catostv-debug.conf
 STATE=/run/catostv/debug-ssh
+ALWAYS=/var/lib/catostv/debug/ssh-always
+PASSWORD_CHANGED=/var/lib/catostv/debug/password-changed
+AUTHORIZED_KEYS=$(getent passwd catostv | cut -d: -f6)/.ssh/authorized_keys
 mkdir -p /run/catostv /var/lib/catostv/debug
+exec 9>/run/catostv/debug-ssh.lock
+flock 9
 publish() { printf '%s\n' "$1" >"$STATE.tmp" && chmod 644 "$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
-case "${1:-}" in
-  on)
+mode=${1:-}
+if [[ "$mode" == boot ]]; then
+  mode=off
+  if [[ -e "$ALWAYS" ]]; then
+    mode=always
+  fi
+fi
+case "$mode" in
+  on|always)
     command -v sshd >/dev/null || { echo "openssh is not installed" >&2; exit 1; }
-    if [ ! -e /var/lib/catostv/debug/password-changed ]; then
+    password_auth=yes
+    if [[ "$mode" == always && ! -e "$PASSWORD_CHANGED" ]]; then
+      if [[ ! -s "$AUTHORIZED_KEYS" ]]; then
+        echo "Change the default SSH password or add an SSH key first" >&2
+        exit 1
+      fi
+      password_auth=no
+    elif [[ ! -e "$PASSWORD_CHANGED" ]]; then
       case "$(getent shadow catostv | cut -d: -f2)" in
         ""|'!'*|'*'*) printf 'catostv:catostv\n' | chpasswd ;;
       esac
     fi
     mkdir -p /etc/ssh/sshd_config.d
-    cat >"$SSHD_CONF" <<'CONF'
+    cat >"$SSHD_CONF" <<CONF
 # CatosTV Debug SSH (Settings → Debug). Removed when it is switched off.
 PermitRootLogin no
 AllowUsers catostv ok
-PasswordAuthentication yes
+PasswordAuthentication $password_auth
+KbdInteractiveAuthentication no
 CONF
     tmp=$(mktemp)
     cat >"$tmp" <<'SUDO'
-# CatosTV Debug SSH is on (Settings → Debug); removed when it is switched
-# off and at every boot.
+# CatosTV Debug SSH (Settings → Debug). Removed when SSH is switched off.
 Defaults:catostv timestamp_type=global, timestamp_timeout=20
 catostv ALL=(ALL:ALL) ALL
 SUDO
@@ -42,16 +52,21 @@ SUDO
     rm -f "$tmp"
     # reload: an sshd that was already running must read the drop-in.
     systemctl reload-or-restart sshd.service
-    publish on
+    if [[ "$mode" == always ]]; then
+      touch "$ALWAYS"
+    else
+      rm -f "$ALWAYS"
+    fi
+    publish "$mode"
     ;;
   off)
-    rm -f "$SUDOERS" "$SSHD_CONF"
+    rm -f "$ALWAYS" "$SUDOERS" "$SSHD_CONF"
     systemctl disable sshd.service 2>/dev/null || true
     systemctl stop sshd.service 2>/dev/null || true
     publish off
     ;;
   *)
-    echo "usage: debug-ssh on|off" >&2
+    echo "usage: debug-ssh on|off|always|boot" >&2
     exit 2
     ;;
 esac

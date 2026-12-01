@@ -786,6 +786,15 @@ pub enum Overlay {
     AudioOutputs {
         index: usize,
     },
+    DebugSsh {
+        index: usize,
+    },
+    KeyboardLayouts {
+        index: usize,
+    },
+    HdmiProfiles {
+        index: usize,
+    },
     StoreApp {
         item: StoreItem,
         index: usize,
@@ -831,6 +840,9 @@ impl Overlay {
             | Overlay::DisplayConfirm { index }
             | Overlay::KdeRequest { index, .. }
             | Overlay::AudioOutputs { index }
+            | Overlay::DebugSsh { index }
+            | Overlay::KeyboardLayouts { index }
+            | Overlay::HdmiProfiles { index }
             | Overlay::StoreApp { index, .. }
             | Overlay::StoreChoice { index }
             | Overlay::RepairConfirm { index }
@@ -955,8 +967,9 @@ pub enum Effect {
         connection: String,
         config: crate::net::IpConfig,
     },
-    /// Settings → Debug: SSH on/off until the next boot.
-    DebugSsh(bool),
+    DebugSsh(crate::debug::SshMode),
+    SetKeyboardLayout(&'static str),
+    SetHdmiProfile(crate::audio::ProfileSwitch),
     /// Set the `catostv` login's password.
     DebugPassword(String),
     /// Remove the old `ok` development login.
@@ -1181,9 +1194,7 @@ pub struct Shell {
     pub bt_scan: Scan<Device>,
     /// Address of the device currently being paired.
     pub bt_busy: Option<String>,
-    /// Debug SSH is being switched on (`true`) or off; starting the SSH
-    /// service takes a few seconds.
-    pub debug_ssh_busy: Option<bool>,
+    pub debug_ssh_busy: Option<crate::debug::SshMode>,
     pub display_pending: Option<PendingMode>,
     /// The confirm dialog is about HDR (just switched on), not a mode.
     pub hdr_pending: bool,
@@ -1306,16 +1317,10 @@ impl Shell {
                 self.wifi_connecting.as_deref(),
             ));
         }
-        if let Some(on) = self.debug_ssh_busy
+        if let Some(mode) = self.debug_ssh_busy
             && let Some(r) = rows.iter_mut().find(|r| r.id == RowId::DebugSsh)
         {
-            r.subtitle = if on {
-                "Turning on…"
-            } else {
-                "Turning off…"
-            }
-            .into();
-            r.kind = RowKind::Toggle(Some(on));
+            r.value = mode.label().into();
             r.busy = true;
         }
         rows
@@ -1484,6 +1489,9 @@ impl Shell {
             Overlay::DisplayModes { .. } => self.menu_modes(ctx).len(),
             Overlay::DisplayConfirm { .. } | Overlay::KdeRequest { .. } => 2,
             Overlay::AudioOutputs { .. } => ctx.sys.sinks.len(),
+            Overlay::DebugSsh { .. } => crate::debug::SshMode::ALL.len(),
+            Overlay::KeyboardLayouts { .. } => crate::keyboard::LAYOUTS.len(),
+            Overlay::HdmiProfiles { .. } => ctx.sys.hdmi_profiles.len(),
             Overlay::StoreApp { item, .. } => {
                 self.actions_for(item, ctx).len() + self.store_shots(&item.id).len()
             }
@@ -2855,11 +2863,27 @@ impl Shell {
                 vec![]
             }
             RowId::HdmiAudio => vec![Effect::ApplyHdmiProfile],
+            RowId::HdmiProfiles => {
+                let index = sys.hdmi_profiles.iter().position(|p| p.active).unwrap_or(0);
+                self.overlays.push(Overlay::HdmiProfiles { index });
+                vec![]
+            }
             RowId::DebugSsh if self.debug_ssh_busy.is_some() => vec![],
+            RowId::KeyboardLayout => {
+                let index = crate::keyboard::LAYOUTS
+                    .iter()
+                    .position(|(layout, ..)| *layout == sys.keyboard_layout)
+                    .unwrap_or(0);
+                self.overlays.push(Overlay::KeyboardLayouts { index });
+                vec![]
+            }
             RowId::DebugSsh => {
-                let on = !sys.debug.ssh_on;
-                self.debug_ssh_busy = Some(on);
-                vec![Effect::DebugSsh(on)]
+                let index = crate::debug::SshMode::ALL
+                    .iter()
+                    .position(|&mode| mode == sys.debug.ssh_mode)
+                    .unwrap_or(0);
+                self.overlays.push(Overlay::DebugSsh { index });
+                vec![]
             }
             RowId::DebugPassword => {
                 self.overlays.push(Overlay::DebugPassword {
@@ -3421,6 +3445,37 @@ impl Shell {
                     Some(v) => self.switch_vpn(v, ctx),
                     None => self.open_vpn_add(),
                 }
+            }
+            Overlay::HdmiProfiles { index } => {
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let profile = ctx.sys.hdmi_profiles.get(*index).cloned();
+                self.overlays.pop();
+                profile
+                    .filter(|profile| !profile.active)
+                    .map_or_else(Vec::new, |profile| vec![Effect::SetHdmiProfile(profile)])
+            }
+            Overlay::KeyboardLayouts { index } => {
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let layout = crate::keyboard::LAYOUTS[*index].0;
+                self.overlays.pop();
+                vec![Effect::SetKeyboardLayout(layout)]
+            }
+            Overlay::DebugSsh { index } => {
+                use crate::debug::SshMode;
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let mode = SshMode::ALL[*index];
+                self.overlays.pop();
+                if mode == ctx.sys.debug.ssh_mode {
+                    return vec![];
+                }
+                self.debug_ssh_busy = Some(mode);
+                vec![Effect::DebugSsh(mode)]
             }
             Overlay::DisplayModes { index } => {
                 if vertical(index) || !is_ok {

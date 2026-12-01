@@ -31,7 +31,7 @@ use catostv_core::process::{Cmd, Runner, SystemRunner, find_executable};
 use catostv_core::settings::{AppView, RemoteInfo, ShellContext, SystemSnapshot};
 use catostv_core::shell::{Effect, Page, Shell, StoreItem, StoreJob, Target};
 use catostv_core::{
-    android, cec, compositor, cursor, desktop, env, kdeconnect, power, remote, uinput,
+    android, cec, compositor, cursor, desktop, env, kdeconnect, keyboard, power, remote, uinput,
 };
 use eframe::egui::{self, Rect};
 use std::cell::RefCell;
@@ -83,8 +83,7 @@ enum Msg {
     Volume(Result<VolumeState, String>),
     BtScan(Result<Vec<Device>, String>),
     BtPaired(String, Result<String, String>),
-    /// Debug SSH was switched on (`true`) or off, or failed to.
-    DebugSsh(bool, Result<(), String>),
+    DebugSsh(catostv_core::debug::SshMode, Result<(), String>),
     StoreResults(Result<Vec<StoreItem>, String>),
     StoreJob(String, Option<StoreJob>),
     StoreDone(String, Result<String, String>),
@@ -973,6 +972,9 @@ fn snapshot(appliance: bool, home: &Path) -> (SystemSnapshot, Vec<AppEntry>) {
             })
         })
         .collect();
+    let audio_cards = audio::cards(&mut r).unwrap_or_default();
+    let kb_environment =
+        std::fs::read_to_string(keyboard::environment_path(home)).unwrap_or_default();
     let sys = SystemSnapshot {
         hidden_apps: Vec::new(),
         wifi_on: net::wifi_state(&mut r).ok().flatten(),
@@ -989,9 +991,9 @@ fn snapshot(appliance: bool, home: &Path) -> (SystemSnapshot, Vec<AppEntry>) {
             Vec::new()
         },
         sinks: audio::sinks(&mut r).unwrap_or_default(),
-        hdmi_hint: audio::cards(&mut r)
-            .ok()
-            .and_then(|cards| audio::hdmi_profile_hint(&cards)),
+        hdmi_hint: audio::hdmi_profile_hint(&audio_cards),
+        hdmi_profiles: audio::hdmi_candidates(&audio_cards),
+        keyboard_layout: keyboard::layout_from_environment(&kb_environment).into(),
         android,
         android_setup: android::read_setup_state(),
         android_repairing: android::repair_running(&mut r),
@@ -2523,23 +2525,18 @@ impl ShellApp {
             Effect::SetEthernetIp { connection, config } => {
                 self.job(move |r| net::set_ethernet_ip(r, &connection, &config))
             }
-            Effect::DebugSsh(on) => self.jobs.spawn(move || {
-                use catostv_core::debug;
-                let r = if on {
-                    debug::run_unit(
-                        &mut SystemRunner,
-                        debug::SSH_ON_UNIT,
-                        "Turning Debug SSH on",
-                    )
-                } else {
-                    debug::run_unit(
-                        &mut SystemRunner,
-                        debug::SSH_OFF_UNIT,
-                        "Turning Debug SSH off",
-                    )
-                };
-                Msg::DebugSsh(on, r.map_err(|e| e.to_string()))
+            Effect::DebugSsh(mode) => self.jobs.spawn(move || {
+                let result = catostv_core::debug::run_unit(
+                    &mut SystemRunner,
+                    mode.unit(),
+                    "Changing Debug SSH",
+                );
+                Msg::DebugSsh(mode, result.map_err(|e| e.to_string()))
             }),
+            Effect::SetKeyboardLayout(layout) => {
+                let path = keyboard::environment_path(&self.home);
+                self.job(move |r| keyboard::apply_layout(r, &path, layout));
+            }
             Effect::DebugPassword(pw) => self.jobs.spawn(move || {
                 use catostv_core::debug;
                 let staged = debug::stage_password(Path::new(debug::PASSWORD_STAGE), &pw)
@@ -2692,6 +2689,9 @@ impl ShellApp {
                 if let Some(h) = self.sys.hdmi_hint.clone() {
                     self.job(move |r| audio::set_card_profile(r, &h.card, &h.profile));
                 }
+            }
+            Effect::SetHdmiProfile(profile) => {
+                self.job(move |r| audio::set_card_profile(r, &profile.card, &profile.profile));
             }
             Effect::SetAccent(name) => {
                 theme::set_accent(&name);
@@ -3700,21 +3700,13 @@ impl ShellApp {
             // The panel, Quick settings or Settings shows the level.
             Msg::Volume(Ok(v)) => self.sys.volume = Some(v),
             Msg::BtScan(r) => self.shell.on_bt_scan(r),
-            Msg::DebugSsh(on, r) => {
+            Msg::DebugSsh(mode, r) => {
                 self.shell.debug_ssh_busy = None;
                 match r {
                     // The unit finished: show the new state now rather than
                     // flicker back until the refresh reads it.
                     Ok(()) => {
-                        self.sys.debug.ssh_on = on;
-                        self.show_toast(
-                            ctx,
-                            if on {
-                                "Debug SSH is on"
-                            } else {
-                                "Debug SSH is off"
-                            },
-                        );
+                        self.sys.debug.ssh_mode = mode;
                     }
                     Err(e) => self.show_toast(ctx, &e),
                 }

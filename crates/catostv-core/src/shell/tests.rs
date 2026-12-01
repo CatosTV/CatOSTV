@@ -1676,22 +1676,33 @@ fn empty_recents_keeps_focus_in_the_top_bar() {
 
 #[test]
 fn debug_page_ssh_password_and_old_login() {
+    use crate::debug::SshMode;
     // Settings → Debug.
     let mut f = Fixture::new();
     let mut s = Shell::new();
     open_settings(&mut s, &f, Category::Debug);
-    assert_eq!(press(&mut s, &f, &[Ok]), vec![Effect::DebugSsh(true)]);
-    // While SSH starts the toggle shows on, with a spinner, and OK waits.
+    assert_eq!(
+        press(&mut s, &f, &[Ok, Down, Ok]),
+        vec![Effect::DebugSsh(SshMode::UntilRestart)]
+    );
     let ssh = |s: &Shell, f: &Fixture| s.settings_rows(&f.ctx()).remove(0);
     let row = ssh(&s, &f);
     assert!(row.busy);
-    assert_eq!(row.kind, RowKind::Toggle(Some(true)));
-    assert_eq!(row.subtitle, "Turning on…");
+    assert_eq!(row.value, "Until restart");
     assert_eq!(press(&mut s, &f, &[Ok]), vec![]);
     s.debug_ssh_busy = None;
-    f.sys.debug.ssh_on = true;
+    f.sys.debug.ssh_mode = SshMode::UntilRestart;
     assert!(!ssh(&s, &f).busy);
-    assert_eq!(press(&mut s, &f, &[Ok]), vec![Effect::DebugSsh(false)]);
+    assert_eq!(
+        press(&mut s, &f, &[Ok, Down, Ok]),
+        vec![Effect::DebugSsh(SshMode::Always)]
+    );
+    s.debug_ssh_busy = None;
+    f.sys.debug.ssh_mode = SshMode::Always;
+    assert_eq!(
+        press(&mut s, &f, &[Ok, Up, Up, Ok]),
+        vec![Effect::DebugSsh(SshMode::Off)]
+    );
     s.debug_ssh_busy = None;
     // Change password: typed twice; a mismatch starts over.
     press(&mut s, &f, &[Down, Down, Ok]);

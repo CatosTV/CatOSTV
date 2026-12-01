@@ -7,6 +7,11 @@
 //! * on the installed system, in `/home/catostv/.config/labwc/environment`
 //!   (Wayland session) and `/etc/vconsole.conf` (text console, rarely seen).
 
+use std::path::Path;
+
+use crate::process::{Cmd, Runner};
+use crate::{Error, Result};
+
 /// `(xkb layout, label, console keymap)`. The first entry is the default.
 /// Console keymap names are from kbd's `/usr/share/kbd/keymaps` (verify a
 /// new one with `localectl list-keymaps` on Arch before adding it).
@@ -63,18 +68,54 @@ pub fn console_keymap(layout: &str) -> &'static str {
         .unwrap_or("us")
 }
 
+const LAYOUT_VAR: &str = "XKB_DEFAULT_LAYOUT=";
+
+pub fn layout_from_environment(text: &str) -> &str {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix(LAYOUT_VAR))
+        .next_back()
+        .unwrap_or(DEFAULT)
+}
+
 /// Replace (or add) `XKB_DEFAULT_LAYOUT=` in a labwc `environment` file,
 /// keeping every other line.
 pub fn set_layout_in_environment(text: &str, layout: &str) -> String {
     let mut out: Vec<String> = text
         .lines()
-        .filter(|l| !l.trim_start().starts_with("XKB_DEFAULT_LAYOUT="))
+        .filter(|l| !l.trim_start().starts_with(LAYOUT_VAR))
         .map(str::to_string)
         .collect();
-    out.insert(0, format!("XKB_DEFAULT_LAYOUT={layout}"));
+    out.insert(0, format!("{LAYOUT_VAR}{layout}"));
     let mut s = out.join("\n");
     s.push('\n');
     s
+}
+
+pub fn environment_path(home: &Path) -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("labwc/environment")
+}
+
+pub fn apply_layout(r: &mut dyn Runner, path: &Path, layout: &str) -> Result<()> {
+    if !is_valid(layout) {
+        return Err(Error::msg("Unknown keyboard layout"));
+    }
+    let old = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, set_layout_in_environment(&old, layout))?;
+    std::fs::rename(temp, path)?;
+    r.run_ok(&Cmd::new("labwc").arg("--reconfigure"))?;
+    Ok(())
 }
 
 /// `/etc/vconsole.conf` for the installed system.
@@ -117,5 +158,10 @@ mod tests {
             "XKB_DEFAULT_LAYOUT=fr\n"
         );
         assert_eq!(vconsole_conf("gb"), "KEYMAP=uk\nXKBLAYOUT=gb\n");
+        assert_eq!(layout_from_environment(env), "us");
+        assert_eq!(
+            layout_from_environment("XKB_DEFAULT_LAYOUT=us\nXKB_DEFAULT_LAYOUT=fr"),
+            "fr"
+        );
     }
 }

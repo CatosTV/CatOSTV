@@ -1,12 +1,8 @@
 //! Settings → Debug: SSH access for development, the login it
 //! uses, and facts a developer asks for first (display relay, GPU, build).
 //!
-//! * **Debug SSH** is off by default and off again after every boot
-//!   (`catostv-debug-boot.service`). Switching it on (root unit
-//!   `catostv-debug-ssh-on.service`, `/usr/local/lib/catostv/debug-ssh on`)
-//!   starts `sshd` until the next boot, gives the TV account `catostv` a
-//!   password the first time (`catostv`) and lets it use `sudo` with that
-//!   password while SSH is on. Off stops both.
+//! * **Debug SSH** can be off, on until restart, or always on. The boot
+//!   unit restores SSH only when always on was selected.
 //! * **Change password** stages the new password in a file only the TV
 //!   account can read ([`PASSWORD_STAGE`]); the root unit
 //!   `catostv-debug-password.service` sets it with `chpasswd` and deletes
@@ -25,10 +21,11 @@ use std::time::Duration;
 
 pub const SSH_ON_UNIT: &str = "catostv-debug-ssh-on.service";
 pub const SSH_OFF_UNIT: &str = "catostv-debug-ssh-off.service";
+pub const SSH_ALWAYS_UNIT: &str = "catostv-debug-ssh-always.service";
 pub const PASSWORD_UNIT: &str = "catostv-debug-password.service";
 pub const REMOVE_OK_UNIT: &str = "catostv-debug-remove-ok.service";
 
-/// Written by `debug-ssh` ("on" / "off"); gone after a reboot.
+/// Current mode written by the root SSH control script.
 pub const SSH_STATE: &str = "/run/catostv/debug-ssh";
 /// The new password, staged by the shell for [`PASSWORD_UNIT`].
 pub const PASSWORD_STAGE: &str = "/run/catostv/debug/password";
@@ -40,9 +37,37 @@ pub const DEFAULT_PASSWORD: &str = "catostv";
 /// The old development login.
 pub const OLD_LOGIN: &str = "ok";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SshMode {
+    #[default]
+    Off,
+    UntilRestart,
+    Always,
+}
+
+impl SshMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::UntilRestart, Self::Always];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::UntilRestart => "Until restart",
+            Self::Always => "Always on",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Off => SSH_OFF_UNIT,
+            Self::UntilRestart => SSH_ON_UNIT,
+            Self::Always => SSH_ALWAYS_UNIT,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DebugStatus {
-    pub ssh_on: bool,
+    pub ssh_mode: SshMode,
     pub password_changed: bool,
     /// Someone is (or was, this boot) logged in as `catostv` over SSH.
     pub ssh_login_seen: bool,
@@ -56,7 +81,11 @@ pub struct DebugStatus {
 /// Read the status. `relay_running` comes from the caller's process check.
 pub fn status(relay_running: bool) -> DebugStatus {
     DebugStatus {
-        ssh_on: std::fs::read_to_string(SSH_STATE).is_ok_and(|s| s.trim() == "on"),
+        ssh_mode: match std::fs::read_to_string(SSH_STATE).as_deref().map(str::trim) {
+            Ok("on") => SshMode::UntilRestart,
+            Ok("always") => SshMode::Always,
+            _ => SshMode::Off,
+        },
         password_changed: Path::new(PASSWORD_CHANGED).exists(),
         ssh_login_seen: login_seen(),
         old_login_present: std::fs::read_to_string("/etc/passwd")

@@ -464,9 +464,10 @@ pub struct ProfileSwitch {
     pub card_description: String,
     pub profile: String,
     pub profile_description: String,
+    pub active: bool,
 }
 
-fn hdmi_candidates(cards: &[Card]) -> Vec<ProfileSwitch> {
+pub fn hdmi_candidates(cards: &[Card]) -> Vec<ProfileSwitch> {
     let mut out = Vec::new();
     for c in cards {
         let mut profiles: Vec<&CardProfile> = c
@@ -483,6 +484,7 @@ fn hdmi_candidates(cards: &[Card]) -> Vec<ProfileSwitch> {
             card_description: c.description.clone(),
             profile: p.name.clone(),
             profile_description: p.description.clone(),
+            active: p.name == c.active_profile,
         }));
     }
     out

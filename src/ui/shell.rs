@@ -2174,7 +2174,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::AndroidRepair | R::AndroidRestart => "refresh",
         R::CastReceiver => "cast",
         R::PhoneRemote | R::KdeConnect | R::KdeDevice(_) => "phone",
-        R::KeyGuide => "keyboard",
+        R::KeyGuide | R::KeyboardLayout => "keyboard",
         R::PadNav | R::PadBind(_) | R::PadBindReset => "game",
         R::About => "info",
         R::Kernel => "chip",
@@ -2190,6 +2190,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::SaverMinutes => "timer",
         R::IpAddress => "pin",
         R::DebugSsh => "terminal",
+        R::HdmiProfiles => "speaker",
         R::DebugLogin => "lock",
         R::DebugPassword => "key",
         R::DebugRemoveOld => "trash",
@@ -3683,6 +3684,83 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 widgets::button(c, rect, label, style, t);
                 c.hit(rect, Target::Item(k));
             }
+        }
+        Overlay::KeyboardLayouts { index } => {
+            use catostv_core::keyboard::LAYOUTS;
+            let width = 500.0;
+            let m = widgets::modal(c, width, list_modal_h(LAYOUTS.len(), 8));
+            c.hit(m, Target::Item(usize::MAX));
+            let (mx, my) = c.to_design(m.min);
+            let y = modal_header(c, mx, my, Some("keyboard"), "Keyboard layout", width);
+            let rows: Vec<ListRow> = LAYOUTS
+                .iter()
+                .map(|&(layout, name, _)| ListRow {
+                    value: if layout == ctx.sys.keyboard_layout {
+                        "Current"
+                    } else {
+                        ""
+                    },
+                    ..ListRow::simple(name)
+                })
+                .collect();
+            modal_list(
+                c,
+                "keyboard-layout",
+                mx + 32.0,
+                y,
+                width - 64.0,
+                &rows,
+                *index,
+                8,
+            );
+        }
+        Overlay::HdmiProfiles { index } => {
+            let profiles = &ctx.sys.hdmi_profiles;
+            let width = 610.0;
+            let m = widgets::modal(c, width, list_modal_h(profiles.len(), 6));
+            c.hit(m, Target::Item(usize::MAX));
+            let (mx, my) = c.to_design(m.min);
+            let y = modal_header(c, mx, my, Some("speaker"), "HDMI audio format", width);
+            let rows: Vec<ListRow> = profiles
+                .iter()
+                .map(|p| ListRow {
+                    subtitle: &p.card_description,
+                    value: if p.active { "Current" } else { "" },
+                    ..ListRow::simple(&p.profile_description)
+                })
+                .collect();
+            modal_list(
+                c,
+                "hdmi-formats",
+                mx + 32.0,
+                y,
+                width - 64.0,
+                &rows,
+                *index,
+                6,
+            );
+        }
+        Overlay::DebugSsh { index } => {
+            use catostv_core::debug::SshMode;
+            let width = 460.0;
+            let m = widgets::modal(c, width, list_modal_h(SshMode::ALL.len(), 3));
+            c.hit(m, Target::Item(usize::MAX));
+            let (mx, my) = c.to_design(m.min);
+            let y = modal_header(c, mx, my, Some("terminal"), "Debug SSH", width);
+            let rows = SshMode::ALL.map(|mode| ListRow {
+                subtitle: if mode == SshMode::Always && !ctx.sys.debug.password_changed {
+                    "SSH key required with the default password"
+                } else {
+                    ""
+                },
+                value: if mode == ctx.sys.debug.ssh_mode {
+                    "Current"
+                } else {
+                    ""
+                },
+                ..ListRow::simple(mode.label())
+            });
+            modal_list(c, "ssh-mode", mx + 32.0, y, width - 64.0, &rows, *index, 3);
         }
         Overlay::AudioOutputs { index } => {
             let m = widgets::modal(c, 560.0, list_modal_h(ctx.sys.sinks.len(), 6));

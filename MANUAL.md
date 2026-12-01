@@ -160,8 +160,9 @@ when you select them. GitHub downloads contain installer ISOs; installed TVs use
 
 ## Debug SSH
 
-**Settings → Debug → Debug SSH** lets you log in from another computer. It
-switches itself off at every restart.
+**Settings → Debug → Debug SSH** lets you log in from another computer.
+Choose **Off**, **Until restart**, or **Always on**. With the default
+password, **Always on** requires an SSH key and disables password login.
 
 ```bash
 ssh catostv@<the TV's IP address>      # Settings → System shows it

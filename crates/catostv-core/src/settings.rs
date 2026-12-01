@@ -49,6 +49,8 @@ pub struct SystemSnapshot {
     pub sinks: Vec<Sink>,
     /// An HDMI card profile that would make an HDMI output appear.
     pub hdmi_hint: Option<ProfileSwitch>,
+    pub hdmi_profiles: Vec<ProfileSwitch>,
+    pub keyboard_layout: String,
     pub android: AndroidStatus,
     /// Progress of the Android setup service, when it ran this boot.
     pub android_setup: Option<SetupState>,
@@ -302,6 +304,7 @@ pub enum RowId {
     KdeConnect,
     KdeDevice(usize),
     KeyGuide,
+    KeyboardLayout,
     /// A wired / connected controller (index into `SystemSnapshot::controllers`).
     Controller(usize),
     /// Controller navigation: bind a button to this action.
@@ -312,6 +315,7 @@ pub enum RowId {
     /// The running Linux kernel's version.
     Kernel,
     DebugSsh,
+    HdmiProfiles,
     DebugLogin,
     DebugPassword,
     DebugRemoveOld,
@@ -659,6 +663,18 @@ pub fn rows_for(cat: Category, ctx: &ShellContext, apps_filter: &str) -> Vec<Row
                     RowKind::Action,
                 ));
             }
+            if !sys.hdmi_profiles.is_empty() {
+                v.push(row(
+                    RowId::HdmiProfiles,
+                    "HDMI audio format",
+                    "",
+                    sys.hdmi_profiles
+                        .iter()
+                        .find(|profile| profile.active)
+                        .map_or("", |profile| &profile.profile_description),
+                    RowKind::Action,
+                ));
+            }
             v
         }
         Category::Customization => vec![
@@ -905,6 +921,13 @@ pub fn rows_for(cat: Category, ctx: &ShellContext, apps_filter: &str) -> Vec<Row
                 }
             }
             v.push(row(RowId::KeyGuide, "Key guide", "", "", RowKind::Action));
+            v.push(row(
+                RowId::KeyboardLayout,
+                "Keyboard layout",
+                "",
+                crate::keyboard::label(&sys.keyboard_layout),
+                RowKind::Action,
+            ));
             v
         }
         Category::System => vec![
@@ -1014,9 +1037,9 @@ fn debug_rows(sys: &SystemSnapshot) -> Vec<Row> {
         row(
             RowId::DebugSsh,
             "Debug SSH",
-            "Off again after every restart",
-            on_off(Some(d.ssh_on)),
-            RowKind::Toggle(Some(d.ssh_on)),
+            "",
+            d.ssh_mode.label(),
+            RowKind::Action,
         ),
         row(
             RowId::DebugLogin,

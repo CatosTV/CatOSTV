@@ -1,10 +1,10 @@
 [Unit]
-Description=CatosTV: Debug SSH starts off after every boot
-Before=sshd.service
+Description=CatosTV: restore the Debug SSH setting
+After=network.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/catostv/debug-ssh off
+ExecStart=/usr/local/lib/catostv/debug-ssh boot
 
 [Install]
 WantedBy=multi-user.target
