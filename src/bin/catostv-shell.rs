@@ -2417,7 +2417,10 @@ impl ShellApp {
                 Some(v) if delta > 0 && v.percent >= 100 && !v.muted && self.sound_on_tv() => {
                     if let Some(dev) = cec::kernel_device() {
                         self.jobs.spawn(move || {
-                            let _guard = lock(&VOLUME_LOCK);
+                            // Drop repeats while the TV is still handling the last CEC command.
+                            let Ok(_guard) = VOLUME_LOCK.try_lock() else {
+                                return Msg::Nothing;
+                            };
                             if let Err(e) = SystemRunner.run_ok(&cec::tv_volume_cmd(&dev, true)) {
                                 eprintln!("catostv-shell: TV volume: {e}");
                             }
