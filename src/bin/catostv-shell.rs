@@ -616,7 +616,7 @@ fn spawn_app_watcher(
                 && android_front
                 && !opened_seen
                 && let Some((p, _)) = &opened
-                && android::read_top().as_deref() == Some(p.as_str())
+                && android::top_for_launch(p).as_deref() == Some(p.as_str())
             {
                 opened_seen = true;
             }
@@ -5289,7 +5289,7 @@ fn wait_for_android_top(pkg: &str, budget: Duration, stable: Duration) -> bool {
     loop {
         if ready.observe(
             pkg,
-            android::read_top().as_deref(),
+            android::top_for_launch(pkg).as_deref(),
             started.elapsed(),
             stable,
         ) {

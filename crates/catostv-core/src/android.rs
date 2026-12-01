@@ -875,6 +875,21 @@ pub fn read_top() -> Option<String> {
     is_valid_package(s).then(|| s.to_string())
 }
 
+const GOOGLE_PLAY_SERVICES: &str = "com.google.android.gms";
+
+fn launch_has_focus(pkg: &str, top: &str, tasks: &[String]) -> bool {
+    top == pkg || (top == GOOGLE_PLAY_SERVICES && tasks.first().is_some_and(|task| task == pkg))
+}
+
+/// Play Games can put a Play Services dialog over the foreground game's task.
+pub fn top_for_launch(pkg: &str) -> Option<String> {
+    let top = read_top()?;
+    if top == GOOGLE_PLAY_SERVICES && launch_has_focus(pkg, &top, &read_tasks()) {
+        return Some(pkg.to_string());
+    }
+    Some(top)
+}
+
 /// Android's tasks, top to bottom, one package per line (published by
 /// `android-watch`).
 pub const TASKS_PATH: &str = "/run/catostv/android-tasks";
@@ -930,7 +945,10 @@ pub fn read_launched() -> Option<Launched> {
 /// (its task directly beneath, e.g. Play Store's "Open"). Android's own
 /// home screen is handled by [`is_android_home`].
 pub fn backed_out(top: &str, launched: &Launched, tasks: &[String]) -> bool {
-    if top == launched.package || top == "com.android.systemui" || top == "android" {
+    if launch_has_focus(&launched.package, top, tasks)
+        || top == "com.android.systemui"
+        || top == "android"
+    {
         return false;
     }
     if !launched.before.iter().any(|p| p == top) {
@@ -2990,6 +3008,16 @@ exit 0
             &l("com.refuelgames.rally org.smarttube.stable")
         ));
         assert!(!backed_out("com.android.systemui", &launched, &[]));
+        assert!(launch_has_focus(
+            &launched.package,
+            GOOGLE_PLAY_SERVICES,
+            &l("com.refuelgames.rally com.android.systemui")
+        ));
+        assert!(!launch_has_focus(
+            &launched.package,
+            GOOGLE_PLAY_SERVICES,
+            &l("org.smarttube.stable com.refuelgames.rally")
+        ));
         // The game opened something new (sign-in browser, installer).
         assert!(!backed_out(
             "com.android.chrome",
