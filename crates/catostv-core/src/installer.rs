@@ -111,6 +111,7 @@ pub enum Target {
     Item(usize),
     /// A key of the Wi-Fi password keyboard.
     Key(usize, usize),
+    Back,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -310,7 +311,7 @@ impl Installer {
                     Action::Left => self.confirm_index = 0,
                     Action::Right => self.confirm_index = 1,
                     Action::Ok if self.confirm_index == 2 => self.gpu = self.gpu.next(),
-                    Action::Ok if self.confirm_index == 0 => self.goto(Step::Disk),
+                    Action::Ok if self.confirm_index == 0 => return self.back(),
                     Action::Ok => {
                         let Some(disk) = self.selected_disk().filter(|d| d.eligible()) else {
                             self.goto(Step::Disk);
@@ -338,17 +339,26 @@ impl Installer {
         }
     }
 
+    fn previous_step(&self) -> Option<Step> {
+        Some(match self.step {
+            Step::Keyboard => Step::Welcome,
+            Step::Network => Step::Keyboard,
+            Step::WifiPassword if self.connecting.is_none() => Step::Network,
+            Step::Disk => Step::Network,
+            Step::Timezone => Step::Disk,
+            Step::Confirm => Step::Timezone,
+            _ => return None,
+        })
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.previous_step().is_some()
+    }
+
     fn back(&mut self) -> Vec<Effect> {
-        match self.step {
-            Step::Keyboard => self.goto(Step::Welcome),
-            Step::Network => self.goto(Step::Keyboard),
-            Step::WifiPassword if self.connecting.is_none() => self.step = Step::Network,
-            Step::Disk => self.step = Step::Network,
-            Step::Timezone => self.step = Step::Disk,
-            Step::Confirm => self.step = Step::Timezone,
-            _ => {}
+        if let Some(step) = self.previous_step() {
+            self.goto(step);
         }
-        self.notice = None;
         vec![]
     }
 
@@ -477,6 +487,9 @@ impl Installer {
     /// the same as focusing it and pressing OK; nothing else is possible
     /// with the mouse that the remote cannot do.
     pub fn pointer(&mut self, target: Target, click: bool) -> Vec<Effect> {
+        if target == Target::Back {
+            return if click { self.back() } else { vec![] };
+        }
         if !self.focus_target(target) {
             return vec![];
         }
@@ -595,9 +608,7 @@ impl Installer {
             }
             InstallEvent::Detail { text, fraction } => {
                 self.progress.detail = text;
-                if fraction.is_some() {
-                    self.progress.step_fraction = fraction;
-                }
+                self.progress.step_fraction = fraction;
             }
             InstallEvent::Finished => {
                 self.progress.index = self.progress.total;

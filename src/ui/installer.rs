@@ -42,6 +42,11 @@ pub fn draw(c: &C, f: &Installer, now: f64) {
         Step::Done => draw_done(c, f),
         Step::Failed => draw_failed(c, f),
     }
+    if f.can_go_back() && f.step != Step::Confirm {
+        let rect = c.r(X0 + MAIN_W - 114.0, 57.0, 114.0, 44.0);
+        button(c, rect, "Back", ButtonStyle::Tonal, 0.0);
+        c.hit(rect, Target::Back);
+    }
     if let Some(n) = &f.notice {
         let ok = n.starts_with("Connected");
         c.text(

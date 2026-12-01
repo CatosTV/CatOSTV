@@ -476,8 +476,7 @@ pub fn reflector_cmd() -> Cmd {
         .timeout(Duration::from_secs(150))
 }
 
-/// Settings → Debug's SSH (see [`DEBUG_SSH`]): off at every boot, so only
-/// the boot unit is enabled, never `sshd` itself. Empty when it is off.
+/// Restore the chosen Debug SSH mode at boot. Fresh installs default to off.
 pub fn debug_ssh_ops() -> Vec<Op> {
     if !DEBUG_SSH {
         return vec![];
@@ -495,19 +494,31 @@ pub fn debug_ssh_ops() -> Vec<Op> {
 /// ` foo-1.0 downloading...`) while downloading.
 pub fn pacman_progress(line: &str) -> Option<(String, Option<f32>)> {
     let l = line.trim();
+    if l.starts_with(":: Running pre-transaction hooks") {
+        return Some(("Preparing to install packages".into(), None));
+    }
+    if l.starts_with(":: Running post-transaction hooks") {
+        return Some(("Finishing package setup".into(), Some(1.0)));
+    }
+    if l.starts_with(":: Processing package changes") {
+        return Some(("Installing packages".into(), None));
+    }
     if let Some(rest) = l.strip_prefix('(') {
         let (counts, tail) = rest.split_once(')')?;
         let (a, b) = counts.split_once('/')?;
         let a: f32 = a.trim().parse().ok()?;
         let b: f32 = b.trim().parse().ok()?;
         let tail = tail.trim();
-        let pkg = tail
-            .strip_prefix("installing ")
-            .or_else(|| tail.strip_prefix("upgrading "))?;
         if b <= 0.0 {
             return None;
         }
-        return Some((format!("Installing {}", pkg.trim()), Some(a / b)));
+        if let Some(pkg) = package_change(tail) {
+            return Some((format!("Installing {}", pkg.trim()), Some(a / b)));
+        }
+        return checking_packages(tail);
+    }
+    if let Some(pkg) = package_change(l) {
+        return Some((format!("Installing {pkg}"), None));
     }
     if l.starts_with("downloading ") || l.ends_with(" downloading...") {
         let name = l
@@ -523,7 +534,38 @@ pub fn pacman_progress(line: &str) -> Option<(String, Option<f32>)> {
             .unwrap_or(name);
         return Some((format!("Downloading {pkg}"), None));
     }
-    None
+    checking_packages(l)
+}
+
+fn package_change(line: &str) -> Option<&str> {
+    line.strip_prefix("installing ")
+        .or_else(|| line.strip_prefix("upgrading "))
+        .map(|pkg| pkg.trim_end_matches("...").trim())
+}
+
+fn checking_packages(line: &str) -> Option<(String, Option<f32>)> {
+    [
+        "checking keyring",
+        "checking keys in keyring",
+        "checking package integrity",
+        "loading package files",
+        "checking for file conflicts",
+        "checking available disk space",
+    ]
+    .iter()
+    .any(|phase| line.starts_with(phase))
+    .then(|| ("Checking packages".into(), None))
+}
+
+fn package_count(line: &str) -> Option<usize> {
+    line.trim()
+        .strip_prefix("Packages (")
+        .or_else(|| line.trim().strip_prefix("Package ("))?
+        .split_once(')')?
+        .0
+        .parse::<usize>()
+        .ok()
+        .filter(|&count| count > 0)
 }
 
 /// Build the full install plan. Validates inputs; executes nothing.
@@ -678,7 +720,7 @@ pub fn plan(cfg: &InstallConfig) -> Result<Plan> {
             ],
         ),
         step(
-            "Downloading CatosTV",
+            "Installing packages",
             true,
             vec![
                 Op::Stream(pacstrap),
@@ -1000,18 +1042,20 @@ fn run_op(op: &Op, host: &mut dyn Host, on_event: &mut dyn FnMut(InstallEvent)) 
     host.log(&op.describe());
     match op {
         Op::Stream(cmd) => {
-            let mut last_fraction = None;
             let mut attempt = 1;
             let out = loop {
+                let mut packages = None;
+                let mut installed = 0;
                 let out = host.run_lines(cmd, &mut |line| {
-                    if let Some((text, fraction)) = pacman_progress(line) {
-                        if fraction.is_some() {
-                            last_fraction = fraction;
+                    if let Some(count) = package_count(line) {
+                        packages = Some(count);
+                    }
+                    if let Some((text, mut fraction)) = pacman_progress(line) {
+                        if fraction.is_none() && package_change(line.trim()).is_some() {
+                            installed += 1;
+                            fraction = packages.map(|total| installed as f32 / total as f32);
                         }
-                        on_event(InstallEvent::Detail {
-                            text,
-                            fraction: fraction.or(last_fraction),
-                        });
+                        on_event(InstallEvent::Detail { text, fraction });
                     }
                 })?;
                 // A download that drops halfway (weak Wi-Fi, a slow mirror)
@@ -1026,7 +1070,7 @@ fn run_op(op: &Op, host: &mut dyn Host, on_event: &mut dyn FnMut(InstallEvent)) 
                 ));
                 on_event(InstallEvent::Detail {
                     text: "The download stopped, trying again".into(),
-                    fraction: last_fraction,
+                    fraction: None,
                 });
                 host.sleep(Duration::from_secs(5));
                 attempt += 1;
@@ -1260,7 +1304,12 @@ impl Host for RealHost {
         self.runner.run(cmd)
     }
     fn run_lines(&mut self, cmd: &Cmd, on_line: &mut dyn FnMut(&str)) -> Result<Output> {
-        crate::process::run_with_lines(cmd, on_line)
+        // Pacman buffers output when stdout is a pipe.
+        let line_buffered = Cmd::new("stdbuf")
+            .args(["-oL", "--", &cmd.program])
+            .args(cmd.args.iter().cloned())
+            .timeout(cmd.timeout);
+        crate::process::run_with_lines(&line_buffered, on_line)
     }
     fn write_file(&mut self, path: &str, contents: &str) -> Result<()> {
         if let Some(parent) = Path::new(path).parent() {
@@ -1405,7 +1454,9 @@ mod tests {
             }
             if cmd.program == "pacstrap" {
                 return Ok(Output::ok(
-                    "downloading mesa-1:24.2-1-x86_64.pkg.tar.zst...\n( 1/4) installing base\n( 2/4) installing mesa\n",
+                    "Packages (4) base mesa pacman linux\n\
+                     downloading mesa-1:24.2-1-x86_64.pkg.tar.zst...\n\
+                     installing base...\ninstalling mesa...\n",
                 ));
             }
             Ok(Output::ok(""))
@@ -1497,7 +1548,26 @@ mod tests {
             pacman_progress(" mesa-1:24.2-1-x86_64 downloading..."),
             Some(("Downloading mesa".into(), None))
         );
-        assert_eq!(pacman_progress("(3/9) checking keys in keyring"), None);
+        assert_eq!(
+            pacman_progress("(3/9) checking keys in keyring"),
+            Some(("Checking packages".into(), None))
+        );
+        assert_eq!(
+            pacman_progress("checking keyring..."),
+            Some(("Checking packages".into(), None))
+        );
+        assert_eq!(
+            pacman_progress("installing ca-certificates..."),
+            Some(("Installing ca-certificates".into(), None))
+        );
+        assert_eq!(
+            package_count("Packages (2) acl-2.4.0-1 ca-certificates"),
+            Some(2)
+        );
+        assert_eq!(
+            pacman_progress(":: Running post-transaction hooks..."),
+            Some(("Finishing package setup".into(), Some(1.0)))
+        );
         assert_eq!(
             pacman_progress(":: Synchronizing package databases..."),
             None
