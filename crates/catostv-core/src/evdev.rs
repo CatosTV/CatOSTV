@@ -59,6 +59,9 @@ pub const SYN_DROPPED: u16 = 3;
 
 pub const KEY_ESC: u16 = 1;
 pub const KEY_BACKSPACE: u16 = 14;
+const KEY_Q: u16 = 16;
+const KEY_A: u16 = 30;
+const KEY_Z: u16 = 44;
 pub const KEY_BACK: u16 = 158;
 /// Not watched: labwc binds `XF86HomePage` globally (rc.xml), so Home
 /// already works inside every app without this daemon.
@@ -198,6 +201,8 @@ pub struct DeviceInfo {
     pub has_ev_key: bool,
     /// Which of [`BACK_KEYS`] the device can send.
     pub back_keys: Vec<u16>,
+    /// Backspace on a typing keyboard is reserved for editing.
+    backspace_is_back: bool,
     /// A game controller: the south face button (`BTN_SOUTH`) or generic
     /// joystick buttons (`BTN_TRIGGER`, cheap USB pads).
     pub gamepad: bool,
@@ -248,6 +253,9 @@ pub fn device_info(
             .into_iter()
             .filter(|&c| has_key(&keys, c))
             .collect(),
+        backspace_is_back: ![KEY_Q, KEY_A, KEY_Z]
+            .into_iter()
+            .all(|code| has_key(&keys, code)),
         gamepad: has_key(&keys, crate::gamepad::BTN_SOUTH)
             || has_key(&keys, crate::gamepad::BTN_TRIGGER),
         own: crate::cursor::is_own_device(name.trim()),
@@ -502,11 +510,12 @@ impl Watcher {
         let id = dev.id.clone();
         let epoch = self.epoch;
         let gamepad = dev.gamepad;
+        let backspace_is_back = dev.backspace_is_back;
         let raw = self.raw.clone();
         let reader = file.clone();
         thread::Builder::new()
             .name(format!("inputd-{id}"))
-            .spawn(move || read_device(reader, id, gamepad, epoch, raw, tx))?;
+            .spawn(move || read_device(reader, id, gamepad, backspace_is_back, epoch, raw, tx))?;
         self.files.insert(dev.id.clone(), (file, gamepad));
         Ok(())
     }
@@ -556,6 +565,7 @@ fn read_device(
     file: Arc<File>,
     id: String,
     gamepad: bool,
+    backspace_is_back: bool,
     epoch: Instant,
     raw: Arc<AtomicBool>,
     tx: Sender<DeviceMsg>,
@@ -639,7 +649,10 @@ fn read_device(
                             },
                             None => continue,
                         }
-                    } else if let Some(event) = key_event(&ev, time) {
+                    } else if let Some(mut event) = key_event(&ev, time) {
+                        if event.key == KeyClass::Back(BackKey::Backspace) && !backspace_is_back {
+                            event.key = KeyClass::Text;
+                        }
                         DeviceMsg::Key {
                             device: id.clone(),
                             event,
@@ -717,12 +730,15 @@ mod tests {
         assert!(kbd.is_interesting());
         assert_eq!(kbd.name, "AT kbd");
         assert!(kbd.back_keys.starts_with(&[KEY_ESC, KEY_BACKSPACE]));
+        assert!(!kbd.backspace_is_back);
         let power = device_info("event1", p.clone(), "Power Button", POWER_EV, POWER_KEYS);
         assert!(!power.is_interesting());
         assert_eq!(power.back_key_names(), "none");
         let remote = device_info("event2", p.clone(), "Remote", "3", REMOTE_KEYS);
         assert!(remote.is_interesting());
         assert_eq!(remote.back_key_names(), "Back");
+        let remote = device_info("event2", p.clone(), "Remote", "3", "4000");
+        assert!(remote.backspace_is_back);
         // Back key in the key bitmap but no EV_KEY: not interesting.
         let odd = device_info("event3", p.clone(), "x", "4", REMOTE_KEYS);
         assert!(!odd.is_interesting());
