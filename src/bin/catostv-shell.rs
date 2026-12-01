@@ -4277,7 +4277,16 @@ impl ShellApp {
             // A TV connected or switched to 4K later still gets its size.
             let prefs = self.display.clone();
             let outputs = s.outputs.clone();
-            if outputs.iter().any(|o| {
+            let restored = self.confirm_deadline.is_none()
+                && outputs.iter().any(|o| o.enabled && o.name == prefs.output)
+                && !self
+                    .sys
+                    .outputs
+                    .iter()
+                    .any(|o| o.enabled && o.name == prefs.output);
+            if restored {
+                self.job(move |r| display::apply_prefs(r, &prefs, &outputs));
+            } else if outputs.iter().any(|o| {
                 o.enabled
                     && !(prefs.output == o.name && prefs.scale.is_some())
                     && display::default_scale(o).is_some_and(|d| (o.scale - d).abs() > 0.001)
