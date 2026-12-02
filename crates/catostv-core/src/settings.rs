@@ -158,9 +158,15 @@ impl ShellContext<'_> {
             .collect()
     }
 
-    /// The display CatosTV manages: the first enabled output.
+    /// The preferred display while it is connected, with an enabled fallback.
     pub fn output(&self) -> Option<&Output> {
-        self.sys.outputs.iter().find(|o| o.enabled)
+        self.video_outputs()
+            .find(|o| o.name == self.display.primary)
+            .or_else(|| self.video_outputs().next())
+    }
+
+    pub fn video_outputs(&self) -> impl Iterator<Item = &Output> {
+        self.sys.outputs.iter().filter(|o| o.enabled)
     }
 
     /// The interface size to show and step from: the one just chosen (saved
@@ -267,6 +273,7 @@ pub enum RowId {
     BtDevice(usize),
     BtPair,
     Resolution,
+    VideoOutput,
     Scale,
     PictureFit,
     AdaptiveSync,
@@ -1159,6 +1166,22 @@ fn display_rows(ctx: &ShellContext) -> Vec<Row> {
         ),
         fit_row,
     ];
+    if ctx.video_outputs().count() > 1 || !ctx.display.primary.is_empty() {
+        let value = if ctx.display.primary.is_empty() {
+            "Automatic".into()
+        } else {
+            ctx.video_outputs()
+                .find(|o| o.name == ctx.display.primary)
+                .map_or_else(
+                    || format!("{} · Disconnected", ctx.display.primary),
+                    Output::display_name,
+                )
+        };
+        v.insert(
+            0,
+            row(RowId::VideoOutput, "TV output", "", value, RowKind::Action),
+        );
+    }
     if let Some(on) = out.adaptive_sync {
         v.push(row(
             RowId::AdaptiveSync,

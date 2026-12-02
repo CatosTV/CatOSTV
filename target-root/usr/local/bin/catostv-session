@@ -83,11 +83,13 @@ while :; do
   args=()
   hdr=0
   unset WLR_RENDERER
+  unset CATOSTV_LABWC_RC
   if (( SAFE_GRAPHICS )); then
     export WLR_RENDERER=pixman
   elif hdr_wanted && hdr_config; then
     hdr=1
     export WLR_RENDERER=vulkan
+    export CATOSTV_LABWC_RC="$HDR_DIR/rc.xml"
     args=(-C "$HDR_DIR")
     echo "$(date -Is) starting labwc with HDR (Vulkan renderer)" >>"$STATE/labwc.log"
   fi

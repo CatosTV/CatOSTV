@@ -20,6 +20,8 @@
 
 use crate::error::{Error, Result};
 use crate::process::{Cmd, Runner};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const SHOW_SHELL_KEYBIND: &str = "W-A-F11";
 pub const SHOW_APP_KEYBIND: &str = "W-A-F12";
@@ -90,6 +92,78 @@ pub fn shell_off_app(r: &mut dyn Runner, appliance: bool) -> Result<()> {
     press(r, "F10", appliance)
 }
 
+pub fn config_path(home: &Path) -> PathBuf {
+    if let Some(path) = std::env::var_os("CATOSTV_LABWC_RC") {
+        return path.into();
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("labwc/rc.xml")
+}
+
+fn set_xml_block(xml: &mut String, start: &str, end: &str, body: &str) -> Result<()> {
+    let begin = xml
+        .find(start)
+        .map(|index| index + start.len())
+        .ok_or_else(|| Error::msg("TV output controls need the CatosTV labwc configuration"))?;
+    let after = xml[begin..]
+        .find(end)
+        .ok_or_else(|| Error::msg("The TV output section in labwc is incomplete"))?;
+    xml.replace_range(begin..begin + after, body);
+    Ok(())
+}
+
+fn tv_output_xml(mut xml: String, connector: &str) -> Result<String> {
+    if !connector.is_empty() && !crate::display::is_valid_output_name(connector) {
+        return Err(Error::msg("Invalid TV output"));
+    }
+    let move_window = format!(
+        r#"<action name="If">
+          <query monitor="{connector}" />
+          <else><action name="MoveToOutput" output="{connector}" /></else>
+        </action>"#
+    );
+    let key = format!(
+        "\n    <keybind key=\"W-A-F7\">\n      <action name=\"ForEach\">\n        <query type=\"normal\" />\n        <then>{move_window}</then>\n      </action>\n    </keybind>\n    "
+    );
+    let rule = format!("\n      {move_window}\n      ");
+    set_xml_block(
+        &mut xml,
+        "<!-- TV output shortcut -->",
+        "<!-- End TV output shortcut -->",
+        if connector.is_empty() { "\n    " } else { &key },
+    )?;
+    set_xml_block(
+        &mut xml,
+        "<!-- TV output window placement -->",
+        "<!-- End TV output window placement -->",
+        if connector.is_empty() {
+            "\n      "
+        } else {
+            &rule
+        },
+    )?;
+    Ok(xml)
+}
+
+/// Move windows without changing which outputs are active for HDMI audio.
+pub fn set_tv_output(r: &mut dyn Runner, config: &Path, connector: &str) -> Result<()> {
+    let old = std::fs::read_to_string(config)?;
+    let xml = tv_output_xml(old.clone(), connector)?;
+    if xml != old {
+        let temp = config.with_extension("xml.tmp");
+        std::fs::write(&temp, xml)?;
+        std::fs::rename(temp, config)?;
+        r.run_ok(&Cmd::new("labwc").arg("--reconfigure"))?;
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if !connector.is_empty() {
+        press(r, "F7", true)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +218,21 @@ mod tests {
         );
         assert!(show_shell_workspace(&mut r, false).is_err());
         assert_eq!(r.seen.len(), 1);
+    }
+
+    #[test]
+    fn tv_output_config_can_be_replaced_and_cleared() {
+        let original = include_str!("../../../target-root/home/catostv/.config/labwc/rc.xml");
+        let selected = tv_output_xml(original.into(), "DP-1").unwrap();
+        assert!(selected.contains("key=\"W-A-F7\""));
+        assert!(selected.contains("monitor=\"DP-1\""));
+        assert!(
+            !tv_output_xml(selected.clone(), "HDMI-A-1")
+                .unwrap()
+                .contains("DP-1")
+        );
+        assert_eq!(tv_output_xml(selected, "").unwrap(), original);
+        assert!(tv_output_xml(original.into(), "<bad>").is_err());
     }
 
     #[test]

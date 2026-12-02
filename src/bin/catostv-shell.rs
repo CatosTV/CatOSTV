@@ -879,6 +879,7 @@ struct ShellApp {
     refit_screen: Option<egui::Vec2>,
     /// Interface size waiting to be applied: (output, scale, when).
     pending_scale: Option<(String, f32, Instant)>,
+    pending_video_output: bool,
     first_snapshot: bool,
     was_focused: bool,
     /// Quick settings or the volume panel is on top of an app (the window
@@ -1217,6 +1218,7 @@ impl ShellApp {
             last_page: Page::Home,
             confirm_deadline: None,
             pending_scale: None,
+            pending_video_output: false,
             pending_nav: Vec::new(),
             refit_at: None,
             refits: 0,
@@ -2656,6 +2658,9 @@ impl ShellApp {
             }
             Effect::KeepMode { output, mode } => {
                 self.confirm_deadline = None;
+                if self.display.output != output {
+                    self.display.scale = None;
+                }
                 self.display.output = output;
                 self.display.mode = Some(mode.key());
                 self.save_display(ctx);
@@ -2665,6 +2670,9 @@ impl ShellApp {
                 // so stepping 100 → 200 % reconfigures the TV once, not four
                 // times ("glitchy").
                 let scale = percent as f32 / 100.0;
+                if self.display.output != output {
+                    self.display.mode = None;
+                }
                 self.display.output = output.clone();
                 self.display.scale = Some(scale);
                 self.save_display(ctx);
@@ -2673,6 +2681,16 @@ impl ShellApp {
             Effect::SetSafeArea(p) => {
                 self.display.safe_area_pct = p;
                 self.save_display(ctx);
+            }
+            Effect::SetVideoOutput(output) => {
+                let old = std::mem::replace(&mut self.display.primary, output);
+                match display::save_prefs(&self.display) {
+                    Ok(()) => self.pending_video_output = true,
+                    Err(e) => {
+                        self.display.primary = old;
+                        self.show_toast(ctx, &format!("Could not save TV output: {e}"));
+                    }
+                }
             }
             Effect::SetAdaptiveSync { output, on } => {
                 self.job(move |r| display::set_adaptive_sync(r, &output, on))
@@ -4266,6 +4284,18 @@ impl ShellApp {
         s.updates.install = install;
         self.follow_install(ctx, s.updates.install.clone());
         let first = std::mem::take(&mut self.first_snapshot);
+        let primary = &self.display.primary;
+        if self.appliance
+            && s.outputs.iter().any(|o| o.enabled && o.name == *primary)
+            && (first
+                || !self
+                    .sys
+                    .outputs
+                    .iter()
+                    .any(|o| o.enabled && o.name == *primary))
+        {
+            self.pending_video_output = true;
+        }
         if !first && self.appliance && self.pending_scale.is_none() {
             // A TV connected or switched to 4K later still gets its size.
             let prefs = self.display.clone();
@@ -4696,6 +4726,11 @@ impl eframe::App for ShellApp {
             && let Some((output, scale, _)) = self.pending_scale.take()
         {
             self.job(move |r| display::set_scale(r, &output, scale));
+        }
+        if std::mem::take(&mut self.pending_video_output) && self.appliance {
+            let config = compositor::config_path(&self.home);
+            let connector = self.display.primary.clone();
+            self.job(move |r| compositor::set_tv_output(r, &config, &connector));
         }
         if let Some(d) = self.confirm_deadline
             && Instant::now() >= d

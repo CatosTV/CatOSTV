@@ -459,6 +459,8 @@ pub fn hdr_supported(_output: &Output) -> bool {
 /// Display preferences chosen in CatosTV, re-applied at session start.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DisplayPrefs {
+    /// Connector where CatosTV and its apps open. Empty leaves placement to labwc.
+    pub primary: String,
     /// Connector name the preferences belong to (e.g. `HDMI-A-1`).
     pub output: String,
     /// `(width, height, refresh_mhz)`; `None` = the display's preferred mode.
@@ -476,6 +478,9 @@ impl DisplayPrefs {
     /// Serialise as `key = value` lines.
     pub fn to_conf(&self) -> String {
         let mut s = String::from("# CatosTV display preferences (written by CatosTV)\n");
+        if is_valid_output_name(&self.primary) {
+            s.push_str(&format!("primary = {}\n", self.primary));
+        }
         if is_valid_output_name(&self.output) {
             s.push_str(&format!("output = {}\n", self.output));
         }
@@ -507,6 +512,7 @@ impl DisplayPrefs {
             };
             let v = v.trim();
             match k.trim() {
+                "primary" if is_valid_output_name(v) => p.primary = v.to_string(),
                 "output" if is_valid_output_name(v) => p.output = v.to_string(),
                 "mode" => p.mode = parse_conf_mode(v),
                 "scale" => p.scale = v.parse::<f32>().ok().filter(|s| check_scale(*s).is_ok()),
@@ -1005,6 +1011,7 @@ DP-1 \"SAC DP 0000000100000 (DP-1)\"
     #[test]
     fn prefs_round_trip_and_junk() {
         let p = DisplayPrefs {
+            primary: "DP-1".into(),
             output: "HDMI-A-1".into(),
             mode: Some((3840, 2160, 59940)),
             scale: Some(1.5),
@@ -1036,6 +1043,7 @@ DP-1 \"SAC DP 0000000100000 (DP-1)\"
         // Supported, not current → applied; scale changed too.
         let mut r = FakeRunner::new();
         let p = DisplayPrefs {
+            primary: String::new(),
             output: "HDMI-A-1".into(),
             mode: Some((1920, 1080, 50000)),
             scale: Some(2.0),

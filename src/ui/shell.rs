@@ -2156,7 +2156,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::BtRadio | R::BtDevice(_) => "bluetooth",
         R::BtPair => "plus",
         R::Controller(_) => "game",
-        R::Resolution => "display",
+        R::Resolution | R::VideoOutput => "display",
         R::AdaptiveSync => "sync",
         R::Hdr => "hdr",
         R::Scale => "grid",
@@ -3476,6 +3476,33 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 })
                 .collect();
             button_column(c, "kdeopt", mx + 32.0, y, 356.0, &labels, *index);
+        }
+        Overlay::VideoOutputs { index } => {
+            let width = 560.0;
+            let m = widgets::modal(c, width, list_modal_h(ctx.video_outputs().count() + 1, 6));
+            c.hit(m, Target::Item(usize::MAX));
+            let (mx, my) = c.to_design(m.min);
+            let y = modal_header(c, mx, my, Some("display"), "TV output", width);
+            let outputs: Vec<_> = ctx.video_outputs().collect();
+            let names: Vec<_> = outputs.iter().map(|o| o.display_name()).collect();
+            let mut rows = vec![ListRow {
+                value: if ctx.display.primary.is_empty() {
+                    "Current"
+                } else {
+                    ""
+                },
+                ..ListRow::simple("Automatic")
+            }];
+            rows.extend(outputs.iter().zip(&names).map(|(o, name)| ListRow {
+                subtitle: &o.name,
+                value: if o.name == ctx.display.primary {
+                    "Current"
+                } else {
+                    ""
+                },
+                ..ListRow::simple(name)
+            }));
+            modal_list(c, "tv-output", mx + 32.0, y, width - 64.0, &rows, *index, 6);
         }
         Overlay::DisplayModes { index } => {
             let m = widgets::modal(c, 560.0, list_modal_h(s.menu_modes(ctx).len(), 8));

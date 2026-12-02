@@ -109,6 +109,8 @@
     </keybind>
 
     <!-- RESERVED: pressed by catostv-shell through wtype. No remote sends these. -->
+    <!-- TV output shortcut -->
+    <!-- End TV output shortcut -->
     <keybind key="W-A-F11">
       <action name="ForEach">
         <query identifier="catostv-shell" />
@@ -201,6 +203,8 @@
           <action name="Maximize" />
         </else>
       </action>
+      <!-- TV output window placement -->
+      <!-- End TV output window placement -->
     </windowRule>
 
     <!-- CatosTV's own windows (app_id catostv-shell) stay on the CatosTV desktop.

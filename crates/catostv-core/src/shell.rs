@@ -756,6 +756,9 @@ pub enum Overlay {
     DisplayModes {
         index: usize,
     },
+    VideoOutputs {
+        index: usize,
+    },
     /// "Keep this resolution?" with a countdown run by the GUI.
     /// "<phone> wants to pair", Accept (0) / Decline (1).
     KdeRequest {
@@ -837,6 +840,7 @@ impl Overlay {
             | Overlay::VpnAdd { index }
             | Overlay::QuickVpn { index }
             | Overlay::DisplayModes { index }
+            | Overlay::VideoOutputs { index }
             | Overlay::DisplayConfirm { index }
             | Overlay::KdeRequest { index, .. }
             | Overlay::AudioOutputs { index }
@@ -1021,6 +1025,7 @@ pub enum Effect {
     },
     /// Picture fit (overscan margin) in percent.
     SetSafeArea(u8),
+    SetVideoOutput(String),
     SetAdaptiveSync {
         output: String,
         on: bool,
@@ -1487,6 +1492,7 @@ impl Shell {
             Overlay::VpnAdd { .. } => self.vpn_files.items().len().max(1),
             Overlay::QuickVpn { .. } => ctx.sys.vpns.len() + 1,
             Overlay::DisplayModes { .. } => self.menu_modes(ctx).len(),
+            Overlay::VideoOutputs { .. } => ctx.video_outputs().count() + 1,
             Overlay::DisplayConfirm { .. } | Overlay::KdeRequest { .. } => 2,
             Overlay::AudioOutputs { .. } => ctx.sys.sinks.len(),
             Overlay::DebugSsh { .. } => crate::debug::SshMode::ALL.len(),
@@ -2829,6 +2835,14 @@ impl Shell {
                 self.bt_scan = Scan::Busy;
                 vec![Effect::BtScan]
             }
+            RowId::VideoOutput => {
+                let index = ctx
+                    .video_outputs()
+                    .position(|o| o.name == ctx.display.primary)
+                    .map_or(0, |i| i + 1);
+                self.overlays.push(Overlay::VideoOutputs { index });
+                vec![]
+            }
             RowId::Resolution => {
                 let modes = self.menu_modes(ctx);
                 if modes.is_empty() {
@@ -3476,6 +3490,19 @@ impl Shell {
                 }
                 self.debug_ssh_busy = Some(mode);
                 vec![Effect::DebugSsh(mode)]
+            }
+            Overlay::VideoOutputs { index } => {
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let output = match *index {
+                    0 => Some(String::new()),
+                    i => ctx.video_outputs().nth(i - 1).map(|o| o.name.clone()),
+                };
+                self.overlays.pop();
+                output
+                    .filter(|name| *name != ctx.display.primary)
+                    .map_or_else(Vec::new, |name| vec![Effect::SetVideoOutput(name)])
             }
             Overlay::DisplayModes { index } => {
                 if vertical(index) || !is_ok {
