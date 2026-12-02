@@ -1121,12 +1121,17 @@ fn run_store_job(tx: std::sync::mpsc::Sender<Msg>, ctx: egui::Context, id: Strin
 
 impl ShellApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // A reload of the interface starts clean: apps the previous one left
-        // running (it was restarted or killed: a deploy, a crash) are
-        // stopped, a Catfyn player nothing could control any more stayed
-        // stuck on screen. Android's session is one of them, so Android
-        // apps stop too and Android starts again with this interface.
-        let left = catostv_core::lifecycle::stop_leftovers(&catostv_core::lifecycle::record_path());
+        let appliance = env::is_appliance();
+        let android_config = Path::new(android::SESSION_CONFIG);
+        let keep_android = appliance
+            && android::is_booted()
+            && android_config.is_file()
+            && !android::session_is_stale(android_config);
+        let mut manager = AppManager::new(Some(env::state_dir().join("apps")));
+        let left = manager.recover(
+            catostv_core::lifecycle::record_path(),
+            keep_android.then_some(android::SESSION_APP_ID),
+        );
         if !left.is_empty() {
             eprintln!(
                 "catostv: stopped apps the last interface left running: {}",
@@ -1140,7 +1145,6 @@ impl ShellApp {
         theme::set_accent(&prefs.accent);
         theme::set_theme(prefs.theme);
         let jobs = Jobs::new(&cc.egui_ctx);
-        let appliance = env::is_appliance();
         let mut app = Self {
             hidden_apps: Vec::new(),
             pin_attempts: Default::default(),
@@ -1162,10 +1166,7 @@ impl ShellApp {
             discovered: Vec::new(),
             apps: Vec::new(),
             installed: Vec::new(),
-            manager: Arc::new(Mutex::new(
-                AppManager::new(Some(env::state_dir().join("apps")))
-                    .with_record(catostv_core::lifecycle::record_path()),
-            )),
+            manager: Arc::new(Mutex::new(manager)),
             watch: Arc::new(Mutex::new(Watch {
                 appliance,
                 ..Watch::default()

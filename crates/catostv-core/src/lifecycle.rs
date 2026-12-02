@@ -113,7 +113,7 @@ pub struct AppManager {
     log_dir: Option<PathBuf>,
     /// Where the process group of every running app is written ("<pgid>
     /// <id>" per line), so the next shell can stop what this one leaves
-    /// behind ([`stop_leftovers`]).
+    /// behind ([`Self::recover`]).
     record: Option<PathBuf>,
 }
 
@@ -122,15 +122,9 @@ pub fn record_path() -> PathBuf {
     crate::env::runtime_dir().join("catostv-apps")
 }
 
-/// Stop every app a previous shell left running (it was killed or
-/// restarted without closing them: a deploy, a crash). Each recorded
-/// process group gets SIGTERM, then SIGKILL after 2 s. The record lives in
-/// the runtime folder, which a reboot empties, so it never names groups of
-/// an earlier boot. Returns the ids of the apps that were still running.
-pub fn stop_leftovers(record: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(record).unwrap_or_default();
-    let _ = std::fs::remove_file(record);
-    let groups: Vec<(i32, String)> = text
+fn read_groups(record: &Path) -> Vec<(i32, String)> {
+    std::fs::read_to_string(record)
+        .unwrap_or_default()
         .lines()
         .filter_map(|l| {
             let (pgid, id) = l.split_once(' ')?;
@@ -138,20 +132,22 @@ pub fn stop_leftovers(record: &Path) -> Vec<String> {
             (pgid > 1).then(|| (pgid, id.to_string()))
         })
         .filter(|(pgid, _)| group_alive(*pgid))
-        .collect();
-    for (pgid, _) in &groups {
+        .collect()
+}
+
+fn stop_groups(groups: &[(i32, String)]) {
+    for (pgid, _) in groups {
         let _ = signal_group(*pgid, SIGTERM);
     }
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until && groups.iter().any(|(p, _)| group_alive(*p)) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    for (pgid, _) in &groups {
+    for (pgid, _) in groups {
         if group_alive(*pgid) {
             let _ = signal_group(*pgid, SIGKILL);
         }
     }
-    groups.into_iter().map(|(_, id)| id).collect()
 }
 
 impl AppManager {
@@ -165,11 +161,28 @@ impl AppManager {
         }
     }
 
-    /// Keep the record of running apps at `path` (see [`stop_leftovers`]).
-    pub fn with_record(mut self, path: PathBuf) -> Self {
+    /// Recover an Android session that still has its display connection.
+    /// Other apps left behind are closed so they cannot block the interface.
+    pub fn recover(&mut self, path: PathBuf, keep: Option<&str>) -> Vec<String> {
+        let mut groups = read_groups(&path);
+        if let Some(index) = groups.iter().position(|(_, id)| Some(id.as_str()) == keep) {
+            let (pgid, id) = groups.swap_remove(index);
+            self.tracked.insert(
+                id,
+                Tracked {
+                    child: None,
+                    pgid,
+                    leader_status: None,
+                    closing_since: None,
+                    killed: false,
+                    superseded: false,
+                },
+            );
+        }
+        stop_groups(&groups);
         self.record = Some(path);
         self.write_record();
-        self
+        groups.into_iter().map(|(_, id)| id).collect()
     }
 
     fn write_record(&self) {
@@ -538,18 +551,27 @@ mod tests {
     #[test]
     fn a_new_shell_stops_what_the_last_one_left_running() {
         let record = std::env::temp_dir().join(format!("catostv-apps-{}", std::process::id()));
-        let mut m = AppManager::new(None).with_record(record.clone());
-        let app = app("sleeper", "sleep 30");
-        m.launch(&app).unwrap();
+        let mut m = AppManager::new(None);
+        assert!(m.recover(record.clone(), None).is_empty());
+        let sleeper = app("sleeper", "sleep 30");
+        m.launch(&sleeper).unwrap();
         assert!(
             std::fs::read_to_string(&record)
                 .unwrap()
                 .ends_with(" sleeper\n")
         );
-        // The shell goes away without closing it; the next one cleans up.
-        std::mem::forget(m);
-        assert_eq!(stop_leftovers(&record), vec!["sleeper".to_string()]);
-        assert!(!record.exists());
-        assert!(stop_leftovers(&record).is_empty());
+        m.launch(&app("android", "sleep 30")).unwrap();
+
+        let mut next = AppManager::new(None);
+        assert_eq!(next.recover(record.clone(), Some("android")), ["sleeper"]);
+        assert!(next.is_running("android"));
+        assert!(!next.is_running("sleeper"));
+        assert!(next.close("android"));
+        for tracked in m.tracked.values_mut() {
+            tracked.child.as_mut().unwrap().wait().unwrap();
+        }
+        let _ = next.poll();
+        assert!(!next.is_running("android"));
+        assert_eq!(std::fs::read_to_string(record).unwrap(), "");
     }
 }
