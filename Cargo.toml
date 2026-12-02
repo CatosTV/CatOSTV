@@ -4,6 +4,7 @@
 #                        the session daemons catostv-inputd/-cecd/-castd/-remoted
 members = [".", "crates/catostv-core"]
 default-members = [".", "crates/catostv-core"]
+exclude = ["vendor/smithay-client-toolkit"]
 resolver = "3"
 
 [package]
@@ -32,3 +33,7 @@ toml = "0.9"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+# Winit's SCTK version can bind a display that disappeared while events were queued.
+smithay-client-toolkit = { path = "vendor/smithay-client-toolkit" }
