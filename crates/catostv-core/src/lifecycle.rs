@@ -13,6 +13,7 @@
 
 use crate::apps::AppEntry;
 use crate::error::{Error, Result};
+use crate::process::{SIGKILL, SIGTERM, signal_group};
 use std::collections::HashMap;
 use std::fs::File;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -23,35 +24,7 @@ use std::time::{Duration, Instant};
 /// How long a closing app gets after SIGTERM before SIGKILL.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
-const SIGKILL: i32 = 9;
-const SIGTERM: i32 = 15;
 const EPERM: i32 = 1;
-
-mod ffi {
-    unsafe extern "C" {
-        // POSIX kill(2). pid_t is i32 on Linux.
-        pub fn kill(pid: i32, sig: i32) -> i32;
-    }
-}
-
-/// Send `sig` to every process in group `pgid`.
-///
-/// Refuses `pgid <= 1`: `kill(0, …)` would signal CatosTV's own group and
-/// `kill(-1, …)` every process the user owns.
-fn signal_group(pgid: i32, sig: i32) -> std::io::Result<()> {
-    if pgid <= 1 {
-        return Err(std::io::Error::other(
-            "refusing to signal an invalid process group",
-        ));
-    }
-    // SAFETY: kill(2) has no memory-safety preconditions; pgid was checked.
-    let r = unsafe { ffi::kill(-pgid, sig) };
-    if r == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
 
 /// True if any process in the group still exists.
 fn group_alive(pgid: i32) -> bool {

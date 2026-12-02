@@ -12,6 +12,7 @@
 
 use crate::error::{Error, Result};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +23,28 @@ pub const QUICK: Duration = Duration::from_secs(4);
 pub const SLOW: Duration = Duration::from_secs(45);
 /// Timeout for very long installer operations (`pacstrap`).
 pub const VERY_LONG: Duration = Duration::from_secs(60 * 60 * 3);
+
+pub(crate) const SIGKILL: i32 = 9;
+pub(crate) const SIGTERM: i32 = 15;
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+pub(crate) fn signal_group(pgid: i32, sig: i32) -> std::io::Result<()> {
+    if pgid <= 1 {
+        return Err(std::io::Error::other(
+            "refusing to signal an invalid process group",
+        ));
+    }
+    // SAFETY: kill(2) takes integer arguments. The range check excludes
+    // the special target values 0 and -1.
+    if unsafe { kill(-pgid, sig) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
 
 /// A fully specified external command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +275,7 @@ pub fn run_with_lines(cmd: &Cmd, on_line: &mut dyn FnMut(&str)) -> Result<Output
     use std::sync::mpsc;
     let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -306,15 +330,19 @@ pub fn run_with_lines(cmd: &Cmd, on_line: &mut dyn FnMut(&str)) -> Result<Output
         while let Ok(l) = rx.try_recv() {
             on_line(&l);
         }
-        match child.try_wait()? {
-            Some(status) => break Some(status),
-            None if start.elapsed() >= cmd.timeout => {
-                timed_out = true;
-                let _ = child.kill();
-                break child.wait().ok();
-            }
-            None => thread::sleep(Duration::from_millis(50)),
+        let status = child.try_wait()?;
+        if status.is_some() && out_thread.is_finished() && err_thread.is_finished() {
+            break status;
         }
+        if start.elapsed() >= cmd.timeout {
+            timed_out = true;
+            // pacstrap's children can hold both output pipes after it exits.
+            if signal_group(child.id() as i32, SIGKILL).is_err() && status.is_none() {
+                let _ = child.kill();
+            }
+            break child.wait().ok();
+        }
+        thread::sleep(Duration::from_millis(50));
     };
     let stdout = String::from_utf8_lossy(&out_thread.join().unwrap_or_default()).into_owned();
     while let Ok(l) = rx.try_recv() {
@@ -417,6 +445,22 @@ mod tests {
         .unwrap();
         assert!(out.timed_out);
         assert!(!out.success());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn streamed_timeout_closes_pipes_held_by_a_child() {
+        let start = Instant::now();
+        let mut lines = Vec::new();
+        let out = run_with_lines(
+            &Cmd::new("sh")
+                .args(["-c", "sleep 5 & printf 'installing a package\\n'"])
+                .timeout(Duration::from_millis(300)),
+            &mut |line| lines.push(line.to_string()),
+        )
+        .unwrap();
+        assert!(out.timed_out);
+        assert_eq!(lines, ["installing a package"]);
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 

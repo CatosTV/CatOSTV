@@ -1076,16 +1076,19 @@ fn run_op(op: &Op, host: &mut dyn Host, on_event: &mut dyn FnMut(InstallEvent)) 
                 attempt += 1;
             };
             if !out.success() {
-                host.log(&format!(
-                    "   -> {}\n   stderr: {}",
-                    out.failure_reason(),
-                    out.stderr.trim()
-                ));
-                return Err(Error::msg(format!(
-                    "{} failed ({})",
-                    cmd.program,
-                    out.failure_reason()
-                )));
+                let reason = match (
+                    out.code,
+                    out.stderr
+                        .lines()
+                        .rev()
+                        .map(str::trim)
+                        .find(|line| line.starts_with("error: ")),
+                ) {
+                    (Some(code), Some(error)) => format!("exit code {code}: {error}"),
+                    _ => out.failure_reason(),
+                };
+                host.log(&format!("   -> {reason}\n   stderr: {}", out.stderr.trim()));
+                return Err(Error::msg(format!("{} failed ({reason})", cmd.program)));
             }
             Ok(())
         }
@@ -1438,7 +1441,7 @@ mod tests {
         files: HashMap<String, String>,
         existing: HashSet<String>,
         ran: Vec<String>,
-        fail_program: Option<String>,
+        failing_command: Option<(&'static str, &'static str)>,
         fail_check: Option<Check>,
         log: Vec<String>,
     }
@@ -1446,8 +1449,10 @@ mod tests {
     impl Host for MemHost {
         fn run(&mut self, cmd: &Cmd) -> Result<Output> {
             self.ran.push(cmd.display());
-            if self.fail_program.as_deref() == Some(cmd.program.as_str()) {
-                return Ok(Output::failed(1, "boom"));
+            if let Some((program, stderr)) = self.failing_command
+                && cmd.program == program
+            {
+                return Ok(Output::failed(1, stderr));
             }
             if cmd.program == "genfstab" {
                 return Ok(Output::ok(format!("UUID={UUID} / ext4 rw 0 1")));
@@ -1740,14 +1745,17 @@ mod tests {
     fn failure_mid_install_cleans_up_and_reports_modification() {
         let p = plan(&cfg("/dev/vda")).unwrap();
         let mut host = MemHost {
-            fail_program: Some("pacstrap".into()),
+            failing_command: Some((
+                "pacstrap",
+                "error: could not write to target: No space left on device\n==> ERROR: Failed to install packages to new root",
+            )),
             ..MemHost::default()
         };
         let mut events = Vec::new();
         let err = execute(&p, &mut host, &mut |e| events.push(e)).unwrap_err();
         assert!(
             err.message()
-                .contains("pacstrap failed (exit code 1: boom)"),
+                .contains("pacstrap failed (exit code 1: error: could not write to target: No space left on device)"),
             "{err}"
         );
         assert!(matches!(
@@ -1765,7 +1773,7 @@ mod tests {
     fn a_dropped_download_is_tried_again() {
         let p = plan(&cfg("/dev/vda")).unwrap();
         let mut host = MemHost {
-            fail_program: Some("pacstrap".into()),
+            failing_command: Some(("pacstrap", "connection closed")),
             ..MemHost::default()
         };
         let _ = execute(&p, &mut host, &mut |_| {});
