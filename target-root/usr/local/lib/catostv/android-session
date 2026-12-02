@@ -28,6 +28,14 @@ for _ in $(seq 1 30); do
     [[ -S $FILTER ]] && break
     sleep 0.1
 done
+# Waydroid uses the display size from session startup.
+rm -f "$RUN/catostv-android-outputs"
+if snapshot=$(mktemp "$RUN/.catostv-android-outputs.XXXXXX"); then
+    if WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} timeout 2 wlr-randr >"$snapshot"; then
+        mv -f "$snapshot" "$RUN/catostv-android-outputs"
+    fi
+    rm -f "$snapshot"
+fi
 if [[ -S $FILTER ]]; then
     export WAYLAND_DISPLAY=wayland-android
     echo "catostv: Android session through the display filter ($FILTER)" >&2

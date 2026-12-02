@@ -30,6 +30,7 @@
 
 use crate::apps::{AppEntry, AppSource};
 use crate::disk::{self, BlockDevice};
+use crate::display;
 use crate::error::{Error, Result};
 use crate::process::{Cmd, Output, QUICK, Runner, SLOW, VERY_LONG};
 use std::path::{Component, Path, PathBuf};
@@ -323,6 +324,27 @@ pub fn session_stop_cmd() -> Cmd {
 /// Waydroid writes this when a session starts; it names the Wayland socket
 /// the session is bound to (`… run/xdg/wayland-0` mount entry).
 pub const SESSION_CONFIG: &str = "/var/lib/waydroid/lxc/waydroid/config_session";
+
+/// The compositor's output modes when Android started, saved by android-session.
+pub const SESSION_OUTPUTS: &str = "catostv-android-outputs";
+
+pub fn session_display_changed(start: &str, current: &[display::Output], primary: &str) -> bool {
+    fn tv_size(outputs: &[display::Output], primary: &str) -> Option<(u32, u32, f32)> {
+        let mut active = outputs.iter().filter(|o| o.enabled);
+        let output = active
+            .clone()
+            .find(|o| o.name == primary)
+            .or_else(|| active.next())?;
+        let mode = output.current_mode()?;
+        Some((mode.width, mode.height, output.scale))
+    }
+
+    let start = display::parse_wlr_randr(start);
+    matches!(
+        (tv_size(&start, primary), tv_size(current, primary)),
+        (Some(before), Some(now)) if before != now
+    )
+}
 
 /// The host Wayland socket a Waydroid session config binds.
 pub fn session_socket(config: &str) -> Option<PathBuf> {
@@ -3041,6 +3063,31 @@ exit 0
         assert!(launch.contains("/run/catostv/android-launched"));
         let watch = include_str!("../../../target-root/usr/local/lib/catostv/android-watch");
         assert!(watch.contains("TASKS=/run/catostv/android-tasks"));
+    }
+
+    #[test]
+    fn session_display_changes_follow_the_tv_output() {
+        let start = r#"HDMI-A-1 "Receiver"
+  Enabled: yes
+  Modes:
+    1920x1080 px, 60.000000 Hz (current)
+DP-1 "TV"
+  Enabled: yes
+  Modes:
+    1920x1080 px, 60.000000 Hz (current)
+  Scale: 1.500000
+"#;
+        let changed = start.replace(
+            "1920x1080 px, 60.000000 Hz (current)\n  Scale: 1.500000",
+            "3840x2160 px, 60.000000 Hz (current)\n  Scale: 3.000000",
+        );
+        let changed = display::parse_wlr_randr(&changed);
+        assert!(session_display_changed(start, &changed, "DP-1"));
+        assert!(!session_display_changed(start, &changed, "HDMI-A-1"));
+        let other_refresh =
+            display::parse_wlr_randr(&start.replace("60.000000 Hz", "30.000000 Hz"));
+        assert!(!session_display_changed(start, &other_refresh, "DP-1"));
+        assert!(!session_display_changed("", &changed, "DP-1"));
     }
 
     #[test]

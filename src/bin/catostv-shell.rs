@@ -90,8 +90,8 @@ enum Msg {
     Apks(Result<Vec<android::FileEntry>, String>),
     /// An Android app was launched: now switch to the app desktop.
     AndroidOpened(String),
-    /// A stale Android session was stopped: run the task again.
-    AndroidRetry(AndroidTask),
+    /// Android was restarted for the current display. Resume the launch.
+    AndroidRetry(AndroidTask, Result<(), String>),
     /// Back on an Android app's first screen: CatosTV took over again.
     AndroidHome,
     /// The Android app CatosTV opened never came to the front.
@@ -2023,20 +2023,32 @@ impl ShellApp {
             return;
         }
         let quiet = matches!(task, AndroidTask::InstallAurora);
-        // Android still running on a display a TV session restart left
-        // behind: stop it, then do the task on a fresh session.
-        if self.sys.android.session && android::session_is_stale(Path::new(android::SESSION_CONFIG))
-        {
-            eprintln!("catostv: Android is on a stale display; restarting it");
+        let stale_socket = self.sys.android.session
+            && android::session_is_stale(Path::new(android::SESSION_CONFIG));
+        let stale_size = self.appliance
+            && self.sys.android.session
+            && matches!(task, AndroidTask::Launch(_) | AndroidTask::OpenAurora)
+            && std::fs::read_to_string(
+                catostv_core::env::runtime_dir().join(android::SESSION_OUTPUTS),
+            )
+            .is_ok_and(|start| {
+                android::session_display_changed(&start, &self.sys.outputs, &self.display.primary)
+            });
+        if stale_socket || stale_size {
+            eprintln!("catostv: restarting Android after a display change");
+            self.sys.android_restarting = true;
             if !quiet {
                 self.show_toast(ctx, "Restarting Android…");
             }
             self.jobs.spawn(move || {
                 let mut sleep = |d: Duration| std::thread::sleep(d);
-                match android::stop_stale_session(&mut SystemRunner, &mut sleep) {
-                    Ok(()) => Msg::AndroidRetry(task),
-                    Err(e) => Msg::Toast(e.to_string()),
-                }
+                let mut runner = SystemRunner;
+                let result = if stale_size {
+                    android::restart(&mut runner, &mut sleep)
+                } else {
+                    android::stop_stale_session(&mut runner, &mut sleep)
+                };
+                Msg::AndroidRetry(task, result.map_err(|error| error.to_string()))
             });
             return;
         }
@@ -4153,10 +4165,22 @@ impl ShellApp {
                 }
                 self.refresh_soon();
             }
-            Msg::AndroidRetry(task) => {
-                self.sys.android.session = false;
-                self.android_started = false;
-                self.android(ctx, task);
+            Msg::AndroidRetry(task, result) => {
+                self.sys.android_restarting = false;
+                match result {
+                    Ok(()) => {
+                        self.sys.android.session = false;
+                        self.android_started = false;
+                        self.android_running.clear();
+                        self.mgr().close(android::SESSION_APP_ID);
+                        self.android(ctx, task);
+                    }
+                    Err(error) => {
+                        self.end_launch();
+                        self.show_toast(ctx, &format!("Could not restart Android: {error}"));
+                    }
+                }
+                self.refresh_soon();
             }
             Msg::AndroidNoWindow(name) => {
                 self.end_launch();

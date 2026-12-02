@@ -17,18 +17,22 @@ fi
 ANDROID=(lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env
   -v PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
   -v ANDROID_ROOT=/system -v ANDROID_DATA=/data --)
-# The app's TV entry point, e.g. org.smarttube.stable/com.….SplashActivity
-category=android.intent.category.LEANBACK_LAUNCHER
-comp=$("${ANDROID[@]}" /system/bin/cmd package resolve-activity --brief \
-         -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER "$pkg" 2>/dev/null \
-       | tr -d '\r' | grep -E "^${pkg//./\\.}/" | tail -n1 || true)
-if [[ -z "$comp" ]]; then
-  # Not a TV-only app after all: the normal launcher entry.
-  category=android.intent.category.LAUNCHER
-  comp=$("${ANDROID[@]}" /system/bin/cmd package resolve-activity --brief \
-           -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$pkg" 2>/dev/null \
-         | tr -d '\r' | grep -E "^${pkg//./\\.}/" | tail -n1 || true)
-fi
+resolve_activity() {
+  "${ANDROID[@]}" /system/bin/cmd package resolve-activity --brief \
+    -a android.intent.action.MAIN -c "$1" "$pkg" 2>/dev/null \
+    | tr -d '\r' | grep -E "^${pkg//./\\.}/" | tail -n1 || true
+}
+# Package listing can answer while Android is still unlocking the TV user.
+for attempt in {1..8}; do
+  category=android.intent.category.LEANBACK_LAUNCHER
+  comp=$(resolve_activity "$category")
+  if [[ -z "$comp" ]]; then
+    category=android.intent.category.LAUNCHER
+    comp=$(resolve_activity "$category")
+  fi
+  [[ -n "$comp" || "$attempt" == 8 ]] && break
+  sleep 1
+done
 if [[ -z "$comp" ]]; then
   echo "$pkg has no TV or phone entry point" >&2
   exit 1
