@@ -4,3 +4,6 @@
 # Cargo.lock IS committed for this application workspace once a machine with
 # crates.io has generated it.
 /.source-version
+
+# Local CN mirror build variant (depends on transient /tmp/inject-pacman.sh)
+/scripts/.build-iso.cn.sh
