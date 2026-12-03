@@ -26,6 +26,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "wgpu", "glow", "wayland", "x11"] }
 # PNG app icons (Flatpak / Android / store) and JPEG screensaver pictures.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# UI text catalogues in `locales/*.yml`, switched at runtime (see src/i18n.rs).
+rust-i18n = "3"
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.9"
 

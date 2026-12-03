@@ -13,7 +13,7 @@ use crate::theme::{self, Weight};
 use crate::widgets::{self, ButtonStyle, ListRow};
 use catostv_core::installer::Scan;
 use catostv_core::prefs;
-use catostv_core::settings::{self, AppView, Category, RowKind, ShellContext};
+use catostv_core::settings::{self, AppView, Category, RowId, RowKind, ShellContext};
 use catostv_core::shell::{
     self, AppOption, BT_OPTIONS, CONFIRM_ITEMS, Overlay, POWER_ITEMS, Page, QUICK_COLS,
     QUICK_ITEMS, QuickApp, QuickAppItem, QuickItem, STORE_CATS, STORE_COLS, SearchFocus, SearchHit,
@@ -23,6 +23,11 @@ use eframe::egui::{Align2, Color32, Rect};
 use std::collections::HashMap;
 
 type C = Canvas<Target>;
+
+/// Local alias for the source-as-key translator (see `crate::i18n`).
+fn tr(text: &str) -> String {
+    crate::i18n::tr(text)
+}
 
 /// Everything the shell screens need besides the core state.
 pub struct ShellView<'a> {
@@ -101,7 +106,7 @@ pub fn draw(c: &C, v: &ShellView) {
     if v.over_app {
         draw_animated_overlay(c, v);
         if let Some((text, alpha)) = v.toast {
-            widgets::toast(c, text, alpha);
+            widgets::toast(c, &tr(text), alpha);
         }
         draw_volume_panel(c, v);
         return;
@@ -165,7 +170,7 @@ pub fn draw(c: &C, v: &ShellView) {
         draw_launch_splash(c, v, id, secs, k);
     }
     if let Some((text, alpha)) = v.toast {
-        widgets::toast(c, text, alpha);
+        widgets::toast(c, &tr(text), alpha);
     }
     if v.since_start < INTRO_SECS {
         draw_intro(c, v.since_start);
@@ -320,7 +325,7 @@ fn draw_intro(c: &C, secs: f32) {
         640.0,
         414.0 + 8.0 * (1.0 - line),
         Align2::CENTER_TOP,
-        "A libre TV experience",
+        &tr("A libre TV experience"),
         20.0,
         theme::rgba(theme::INK, a(150.0 * line)),
         Weight::Regular,
@@ -368,7 +373,8 @@ fn draw_top_bar(c: &C, v: &ShellView) {
         .enumerate()
         .filter(|(_, it)| *it != TopItem::Quick)
         .collect();
-    let labels: Vec<&str> = items.iter().map(|(_, it)| it.label()).collect();
+    let labels_s: Vec<String> = items.iter().map(|(_, it)| tr(it.label())).collect();
+    let labels: Vec<&str> = labels_s.iter().map(String::as_str).collect();
     let selected = items.iter().position(|(_, it)| it.page() == Some(s.page));
     let focus = (no_overlay && s.top_focus)
         .then(|| items.iter().position(|(i, _)| *i == s.top_index))
@@ -600,13 +606,21 @@ fn draw_volume_panel(c: &C, v: &ShellView) {
         Weight::Semibold,
     );
 
+    let output_label = |i: usize| {
+        let label = sink_label(sinks, i);
+        if label == sinks[i].name {
+            label
+        } else {
+            tr(&label)
+        }
+    };
     let current = sinks.iter().position(|s| s.is_default);
     let Some(index) = panel.outputs else {
         // The output it plays on, with a hint that Left changes it.
         let Some(i) = current else {
             return;
         };
-        let name = c.fit(&sink_label(sinks, i), 230.0, 15.0, Weight::Medium);
+        let name = c.fit(&output_label(i), 230.0, 15.0, Weight::Medium);
         let cw = 92.0 + c.text_width(&name, 15.0, Weight::Medium);
         let left = x - 12.0 - cw;
         let ly = y + h - 25.0;
@@ -653,7 +667,7 @@ fn draw_volume_panel(c: &C, v: &ShellView) {
         lx + 24.0,
         ly + 34.0,
         Align2::LEFT_CENTER,
-        "Sound output",
+        &tr("Sound output"),
         17.0,
         theme::text(),
         Weight::Semibold,
@@ -678,7 +692,7 @@ fn draw_volume_panel(c: &C, v: &ShellView) {
             lx + 66.0,
             ry,
             Align2::LEFT_CENTER,
-            &c.fit(&sink_label(sinks, i), lw - 120.0, 15.0, Weight::Medium),
+            &c.fit(&output_label(i), lw - 120.0, 15.0, Weight::Medium),
             15.0,
             ink,
             Weight::Medium,
@@ -723,17 +737,17 @@ fn draw_launch_splash(c: &C, v: &ShellView, id: &str, secs: f32, fade: f32) {
         widgets::spinner(c, cx, cy + side / 2.0 + 118.0, 16.0, v.now);
     }
     if fade >= 1.0 && secs > 3.0 {
-        let line = if v.launch_cold {
+        let line = tr(if v.launch_cold {
             "Starting Android"
         } else {
             "Still opening"
-        };
+        });
         let t = ease((secs - 3.0) / 0.4);
         c.text(
             cx,
             cy + side / 2.0 + 156.0,
             Align2::CENTER_TOP,
-            line,
+            &line,
             22.0,
             theme::rgba(theme::INK, (150.0 * t) as u8),
             Weight::Regular,
@@ -803,7 +817,7 @@ fn home_now_playing(
     } else {
         icons::draw(c, item.source.icon(), 236.0, 227.5, 76.0, theme::accent());
     }
-    let label = format!("Now playing  ·  {}", item.source.label());
+    let label = tr("Now playing  ·  %1").replace("%1", item.source.label());
     c.text(
         416.0,
         160.0,
@@ -837,7 +851,7 @@ fn home_now_playing(
         None => catostv_core::playback::clock(item.position),
     };
     let detail = if item.paused {
-        format!("Paused  ·  {time}")
+        tr("Paused  ·  %1").replace("%1", &time)
     } else {
         time
     };
@@ -888,11 +902,11 @@ fn home_now_playing(
         width - 50.0,
         298.0,
         Align2::CENTER_CENTER,
-        if item.paused {
+        &tr(if item.paused {
             "Resume video"
         } else {
             "Return to video"
-        },
+        }),
         15.0,
         widgets::mix(theme::text(), theme::on_accent(), t),
         Weight::Semibold,
@@ -977,11 +991,12 @@ fn draw_home(c: &C, v: &ShellView) {
         );
         let sub = &app.entry.subtitle;
         if !sub.is_empty() && sub != "Android" {
+            let sub = tr(sub);
             c.text(
                 66.0 - 14.0 * (1.0 - k),
                 226.0,
                 Align2::LEFT_TOP,
-                sub,
+                &sub,
                 19.0,
                 theme::rgba(theme::INK, (165.0 * k) as u8),
                 Weight::Regular,
@@ -993,7 +1008,7 @@ fn draw_home(c: &C, v: &ShellView) {
             widgets::running_dot(c, 64.0 + nw + 22.0, 190.0);
         }
         if !app.installed {
-            widgets::chip(c, 64.0, 272.0, "Not installed", Some(theme::WARNING));
+            widgets::chip(c, 64.0, 272.0, &tr("Not installed"), Some(theme::WARNING));
         }
         // Big frosted icon card on the right; it bounces with the tile
         // while the app opens.
@@ -1077,13 +1092,13 @@ fn draw_home(c: &C, v: &ShellView) {
             64.0,
             heading_y - up,
             Align2::LEFT_CENTER,
-            "Apps",
+            &tr("Apps"),
             24.0,
             theme::text(),
             Weight::Semibold,
         );
     } else {
-        widgets::section(c, 64.0, heading_y - up, "Apps");
+        widgets::section(c, 64.0, heading_y - up, &tr("Apps"));
     }
     let (tw, th, gap) = if flat {
         (216.0, 216.0 * 9.0 / 16.0, 24.0)
@@ -1207,7 +1222,7 @@ fn draw_home(c: &C, v: &ShellView) {
             64.0,
             if flat { 620.0 } else { 648.0 },
             Align2::LEFT_CENTER,
-            &c.fit(note, 1150.0, 16.0, Weight::Regular),
+            &c.fit(&tr(note), 1150.0, 16.0, Weight::Regular),
             16.0,
             theme::text3(),
             Weight::Regular,
@@ -1218,7 +1233,7 @@ fn draw_home(c: &C, v: &ShellView) {
             64.0,
             if flat { 370.0 } else { 470.0 },
             Align2::LEFT_TOP,
-            "Nothing here yet. Find apps in the Store",
+            &tr("Nothing here yet. Find apps in the Store"),
             17.0,
             theme::text3(),
             Weight::Regular,
@@ -1248,8 +1263,8 @@ fn move_arrow(c: &C, x: f32, y: f32, right: bool, alpha: u8) {
 /// put it down.
 fn move_hint(c: &C, right: f32, cy: f32) {
     let (k, _) = c.spring("move-hint", 1.0, 0.35, 1.0);
-    let text = "Move with the arrows  ·  OK to place it  ·  Down for options";
-    let w = c.text_width(text, 15.0, Weight::Medium) + 44.0;
+    let text = tr("Move with the arrows  ·  OK to place it  ·  Down for options");
+    let w = c.text_width(&text, 15.0, Weight::Medium) + 44.0;
     let pill = c.r(right - w, cy - 18.0 + 8.0 * (1.0 - k), w, 36.0);
     c.fill(pill, 18.0, theme::rgba(theme::BG_TOP, (150.0 * k) as u8));
     c.fill(pill, 18.0, theme::rgba(theme::WHITE, (14.0 * k) as u8));
@@ -1259,7 +1274,7 @@ fn move_hint(c: &C, right: f32, cy: f32) {
         px,
         py,
         Align2::CENTER_CENTER,
-        text,
+        &text,
         15.0,
         theme::rgba(theme::INK, (220.0 * k) as u8),
         Weight::Medium,
@@ -1323,15 +1338,13 @@ fn draw_recents(c: &C, v: &ShellView) {
         }
     }
 
-    widgets::title(c, 64.0, 112.0, "Recents", 40.0);
+    widgets::title(c, 64.0, 112.0, &tr("Recents"), 40.0);
     // The whole system's use, by the title.
     if v.usage.mem_total > 0 {
-        let text = format!(
-            "CPU {:.0}%   ·   Memory {} of {}",
-            v.usage.cpu,
-            catostv_core::usage::bytes_short(v.usage.mem_used),
-            catostv_core::usage::bytes_short(v.usage.mem_total)
-        );
+        let text = tr("CPU %1%   ·   Memory %2 of %3")
+            .replace("%1", &format!("{:.0}", v.usage.cpu))
+            .replace("%2", &catostv_core::usage::bytes_short(v.usage.mem_used))
+            .replace("%3", &catostv_core::usage::bytes_short(v.usage.mem_total));
         let tw = c.text_width(&text, 16.0, Weight::Medium);
         let rect = c.r(1216.0 - tw - 40.0, 117.0, tw + 40.0, 40.0);
         c.glass(rect, 20.0);
@@ -1356,7 +1369,7 @@ fn draw_recents(c: &C, v: &ShellView) {
             640.0,
             cy + 98.0,
             Align2::CENTER_CENTER,
-            "No background apps",
+            &tr("No background apps"),
             22.0,
             theme::text2(),
             Weight::Medium,
@@ -1428,11 +1441,9 @@ fn draw_recents(c: &C, v: &ShellView) {
             Weight::Semibold,
         );
         if let Some(u) = v.usage.apps.get(&a.entry.id) {
-            let line = format!(
-                "CPU {:.0}%   ·   {}",
-                u.cpu.max(0.0),
-                catostv_core::usage::bytes_short(u.rss)
-            );
+            let line = tr("CPU %1%   ·   %2")
+                .replace("%1", &format!("{:.0}", u.cpu.max(0.0)))
+                .replace("%2", &catostv_core::usage::bytes_short(u.rss));
             c.text(
                 x + cw / 2.0,
                 y + ch + 58.0,
@@ -1496,15 +1507,15 @@ fn draw_recents(c: &C, v: &ShellView) {
         );
         c.frost_edge(rect, bh / 2.0, 1.0);
         c.top_highlight(rect, bh / 2.0, theme::rgba(theme::WHITE, (130.0 * t) as u8));
-        let label = "Close all";
-        let lw = c.text_width(label, 19.0, Weight::Semibold);
+        let label = tr("Close all");
+        let lw = c.text_width(&label, 19.0, Weight::Semibold);
         let x = 640.0 - (lw + 30.0) / 2.0;
         icons::draw(c, "close", x + 9.0, 636.0, 15.0, theme::text());
         c.text(
             x + 30.0,
             636.0,
             Align2::LEFT_CENTER,
-            label,
+            &label,
             19.0,
             theme::text(),
             Weight::Semibold,
@@ -1537,7 +1548,7 @@ fn draw_recents(c: &C, v: &ShellView) {
 fn draw_apps(c: &C, v: &ShellView) {
     let s = v.shell;
     let flat = theme::flat();
-    widgets::title(c, 64.0, 96.0, "Apps", 30.0);
+    widgets::title(c, 64.0, 96.0, &tr("Apps"), 30.0);
     let cols = shell::APPS_GRID_COLS;
     let (w, h, gx) = if flat {
         (172.0, 96.75, 24.0)
@@ -1600,20 +1611,22 @@ fn store_status(v: &ShellView, item: &StoreItem) -> (Option<String>, Option<f32>
     match v.shell.store_job(&item.id) {
         Some(StoreJob::Installing(f)) => (
             Some(match f {
-                Some(f) => format!("Installing {}%", (f * 100.0).round() as u32),
-                None => "Installing…".into(),
+                Some(f) => {
+                    tr("Installing %1%").replace("%1", &((f * 100.0).round() as u32).to_string())
+                }
+                None => tr("Installing…"),
             }),
             Some(f.unwrap_or(0.0)),
             false,
         ),
-        Some(StoreJob::Removing) => (Some("Removing…".into()), None, false),
-        None if v.shell.store_installed(v.ctx, &item.id) => (Some("Installed".into()), None, true),
+        Some(StoreJob::Removing) => (Some(tr("Removing…")), None, false),
+        None if v.shell.store_installed(v.ctx, &item.id) => (Some(tr("Installed")), None, true),
         None => match v.shell.store_log.iter().find(|e| e.item.id == item.id) {
             Some(e) if matches!(e.state, shell::StoreLogState::Failed(_)) => {
-                (Some("Failed".into()), None, false)
+                (Some(tr("Failed")), None, false)
             }
             Some(e) if e.state == shell::StoreLogState::Removed => {
-                (Some("Removed".into()), None, false)
+                (Some(tr("Removed")), None, false)
             }
             _ => (None, None, false),
         },
@@ -1634,31 +1647,31 @@ fn store_empty(v: &ShellView, cat: StoreCat, n: usize) -> Option<(String, String
     let s = v.shell;
     if !v.ctx.sys.flatpak_available && v.ctx.sys.appliance {
         return Some((
-            "The Store needs Flatpak".into(),
-            "Flatpak is not installed on this TV.".into(),
+            tr("The Store needs Flatpak"),
+            tr("Flatpak is not installed on this TV."),
         ));
     }
     match (cat, &s.store_results) {
         (StoreCat::Search, Scan::Busy) => Some((
-            "Searching Flathub".into(),
-            format!("Looking for “{}”", s.store_query),
+            tr("Searching Flathub"),
+            tr("Looking for “%1”").replace("%1", &s.store_query),
         )),
-        (StoreCat::Search, Scan::Failed(e)) => Some(("Search did not work".into(), e.clone())),
+        (StoreCat::Search, Scan::Failed(e)) => Some((tr("Search did not work"), tr(e))),
         (StoreCat::Search, Scan::Idle) => Some((
-            "Search Flathub".into(),
-            "Press OK and type the name of an app.".into(),
+            tr("Search Flathub"),
+            tr("Press OK and type the name of an app."),
         )),
         (StoreCat::Search, Scan::Done(r)) if r.is_empty() => Some((
-            format!("Nothing found for “{}”", s.store_query),
-            "Press OK to try another name.".into(),
+            tr("Nothing found for “%1”").replace("%1", &s.store_query),
+            tr("Press OK to try another name."),
         )),
         (StoreCat::Installed, _) if n == 0 => Some((
-            "Nothing installed yet".into(),
-            "Apps you install from the Store are listed here.".into(),
+            tr("Nothing installed yet"),
+            tr("Apps you install from the Store are listed here."),
         )),
         (StoreCat::Downloads, _) if n == 0 => Some((
-            "No downloads".into(),
-            "Apps you install or remove show up here while it happens.".into(),
+            tr("No downloads"),
+            tr("Apps you install or remove show up here while it happens."),
         )),
         _ => None,
     }
@@ -1703,7 +1716,7 @@ fn draw_store(c: &C, v: &ShellView) {
             58.0,
             y + 21.0,
             Align2::LEFT_CENTER,
-            section_label(*cat),
+            &tr(section_label(*cat)),
             16.0,
             if shown || t > 0.5 {
                 theme::text()
@@ -1816,12 +1829,12 @@ fn draw_store(c: &C, v: &ShellView) {
                     Weight::Regular,
                 );
             }
-            let fit = shell::remote_fit(&item.id).unwrap_or("From Flathub");
+            let fit = tr(shell::remote_fit(&item.id).unwrap_or("From Flathub"));
             c.text(
                 tx,
                 204.0 - lift,
                 Align2::LEFT_CENTER,
-                fit,
+                &fit,
                 14.5,
                 theme::text3(),
                 Weight::Medium,
@@ -1868,7 +1881,7 @@ fn draw_store(c: &C, v: &ShellView) {
             c,
             x0 + 4.0,
             280.0,
-            &format!("Results for “{}”", s.store_query),
+            &tr("Results for “%1”").replace("%1", &s.store_query),
         );
         top = 300.0;
     }
@@ -1946,11 +1959,11 @@ fn draw_store_updates(c: &C, v: &ShellView) {
     use shell::StoreUpdateItem;
     let s = v.shell;
     let u = &v.ctx.sys.updates;
-    widgets::title(c, 280.0, 104.0, "Updates", 34.0);
+    widgets::title(c, 280.0, 104.0, &tr("Updates"), 34.0);
     let status = if v.ctx.sys.flatpak_available {
-        u.app_status()
+        tr(&u.app_status())
     } else {
-        "The Store needs Flatpak".into()
+        tr("The Store needs Flatpak")
     };
     c.text(
         280.0,
@@ -2010,12 +2023,17 @@ fn draw_store_updates(c: &C, v: &ShellView) {
                 )
             }
         };
+        let title = match item {
+            StoreUpdateItem::App(_) => title.to_owned(),
+            _ => tr(title),
+        };
+        let subtitle = tr(subtitle);
         widgets::list_row(
             &list,
             rect,
             &ListRow {
-                title,
-                subtitle,
+                title: &title,
+                subtitle: &subtitle,
                 value,
                 kind: Some(kind),
                 icon: Some(icon),
@@ -2039,7 +2057,7 @@ fn draw_search(c: &C, v: &ShellView) {
         c,
         c.r(52.0, 96.0, 1176.0, 64.0),
         &s.search_osk,
-        "Search",
+        &tr("Search"),
         kb_focus,
         true,
     );
@@ -2062,13 +2080,13 @@ fn draw_search(c: &C, v: &ShellView) {
     } else {
         "Results"
     };
-    widgets::section(c, 684.0, 196.0, title);
+    widgets::section(c, 684.0, 196.0, &tr(title));
     if hits.is_empty() {
         c.text(
             684.0,
             222.0,
             Align2::LEFT_TOP,
-            "No matches",
+            &tr("No matches"),
             17.0,
             theme::text3(),
             Weight::Regular,
@@ -2082,39 +2100,50 @@ fn draw_search(c: &C, v: &ShellView) {
         let (title, subtitle, icon, value) = match hit {
             SearchHit::App(i) => {
                 let a = &v.ctx.apps[*i];
-                let state = if !a.installed { "Not installed" } else { "" };
+                let state = if !a.installed {
+                    tr("Not installed")
+                } else {
+                    String::new()
+                };
                 (
                     a.entry.name.clone(),
-                    state.to_string(),
+                    state,
                     a.entry.icon.clone(),
-                    "",
+                    String::new(),
                 )
             }
             SearchHit::Setting {
-                category, title, ..
+                category,
+                row,
+                title,
             } => (
-                title.clone(),
-                format!("Settings · {}", category.title()),
+                settings_row_title(*row, title),
+                tr("Settings · %1").replace("%1", &tr(category.title())),
                 category.icon().to_string(),
-                "",
+                String::new(),
             ),
             // Not installed yet: OK opens its page with Install first.
             SearchHit::Store(item) => (
                 item.name.clone(),
                 "Flathub".to_string(),
                 "store".to_string(),
-                "Install",
+                tr("Install"),
             ),
             SearchHit::Media(item) => {
-                let what = match item.kind() {
+                let what = tr(match item.kind() {
                     catostv_core::jellyfin::Kind::Series => "Show",
                     _ => "Movie",
-                };
+                });
                 let sub = match item.year {
                     Some(y) => format!("Catfyn · {what} · {y}"),
                     None => format!("Catfyn · {what}"),
                 };
-                (item.title().to_string(), sub, "media".to_string(), "Open")
+                (
+                    item.title().to_string(),
+                    sub,
+                    "media".to_string(),
+                    tr("Open"),
+                )
             }
         };
         let rect = c.r(676.0, y, 552.0, 60.0);
@@ -2124,7 +2153,7 @@ fn draw_search(c: &C, v: &ShellView) {
             &ListRow {
                 title: &title,
                 subtitle: &subtitle,
-                value,
+                value: &value,
                 kind: None,
                 icon: Some(&icon),
                 disabled: false,
@@ -2164,6 +2193,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::Volume | R::AudioOutput | R::HdmiAudio => "speaker",
         R::Mute => "muted",
         R::Accent | R::Theme => "palette",
+        R::Language => "globe",
         R::App(_) => return None,
         R::AppSearch => "search",
         R::HiddenApps => "lock",
@@ -2206,8 +2236,8 @@ fn category_status(cat: Category, ctx: &ShellContext) -> Option<(String, Option<
     let sys = ctx.sys;
     match cat {
         Category::Network => Some(match sys.net.as_ref().map(|n| n.online) {
-            Some(true) => ("Online".into(), Some(theme::SUCCESS)),
-            _ => ("Offline".into(), Some(theme::WARNING)),
+            Some(true) => (tr("Online"), Some(theme::SUCCESS)),
+            _ => (tr("Offline"), Some(theme::WARNING)),
         }),
         Category::Display => ctx.output().map(|o| (o.display_name(), None)),
         Category::Sound => sys
@@ -2216,13 +2246,13 @@ fn category_status(cat: Category, ctx: &ShellContext) -> Option<(String, Option<
             .find(|k| k.is_default)
             .map(|k| (k.name.clone(), None)),
         Category::Android => Some(if sys.android_restarting {
-            ("Restarting…".into(), None)
+            (tr("Restarting…"), None)
         } else if sys.android_repairing {
-            ("Resetting…".into(), None)
+            (tr("Resetting…"), None)
         } else if sys.android.initialized {
-            ("Ready".into(), Some(theme::SUCCESS))
+            (tr("Ready"), Some(theme::SUCCESS))
         } else {
-            ("Not set up".into(), None)
+            (tr("Not set up"), None)
         }),
         _ => None,
     }
@@ -2235,12 +2265,25 @@ const CAT_H: f32 = 42.0;
 /// the first row on the right.
 const CAT_TOP: f32 = 114.0;
 
+/// Device, network and app names belong to their providers.
+fn settings_row_title(id: RowId, title: &str) -> String {
+    match id {
+        RowId::WifiNet(_)
+        | RowId::Vpn(_)
+        | RowId::BtDevice(_)
+        | RowId::KdeDevice(_)
+        | RowId::Controller(_)
+        | RowId::App(_) => title.to_owned(),
+        _ => tr(title),
+    }
+}
+
 fn draw_settings(c: &C, v: &ShellView) {
     let s = v.shell;
     let no_overlay = s.overlay().is_none();
     // Flat gives the content a higher tone than the navigation panel.
     c.glass(c.r(32.0, 32.0, 300.0, 656.0), 32.0);
-    widgets::title(c, 60.0, 60.0, "Settings", 28.0);
+    widgets::title(c, 60.0, 60.0, &tr("Settings"), 28.0);
     for (i, cat) in Category::ALL.iter().enumerate() {
         // All 12 categories (Debug included) end at 673, inside the
         // panels' 688 edge.
@@ -2283,7 +2326,7 @@ fn draw_settings(c: &C, v: &ShellView) {
             98.0,
             y,
             Align2::LEFT_CENTER,
-            cat.title(),
+            &tr(cat.title()),
             16.0,
             if selected {
                 theme::text()
@@ -2316,7 +2359,7 @@ fn draw_settings(c: &C, v: &ShellView) {
         .translated(0.0, 10.0 * (1.0 - enter))
         .opacity(0.35 + 0.65 * enter);
     let c = &content;
-    widgets::title(c, 384.0, 60.0, cat.title(), 28.0);
+    widgets::title(c, 384.0, 60.0, &tr(cat.title()), 28.0);
     if let Some((label, dot)) = category_status(cat, v.ctx) {
         let label = c.fit(&label, 300.0, 13.0, Weight::Medium);
         let w = widgets::chip_width(c, &label, dot.is_some());
@@ -2377,24 +2420,51 @@ fn draw_settings(c: &C, v: &ShellView) {
         let subtitle = match () {
             // Nothing on a slider or the colours says OK opens it.
             _ if !editing && focused && slides && !row.disabled && row.subtitle.is_empty() => {
-                "OK to change"
+                tr("OK to change")
             }
-            _ if !editing => row.subtitle.as_str(),
-            _ if accent_row => "Left and Right to pick a colour, OK to use it",
-            _ => "Left and Right to change, OK when done",
+            _ if !editing => match row.id {
+                RowId::HdmiAudio => row.subtitle.clone(),
+                RowId::Resolution if v.ctx.output().is_some() => row.subtitle.clone(),
+                _ => tr(&row.subtitle),
+            },
+            _ if accent_row => tr("Left and Right to pick a colour, OK to use it"),
+            _ => tr("Left and Right to change, OK when done"),
         };
         // Apps show their own icon.
         let app = match row.id {
             settings::RowId::App(i) => v.ctx.apps.get(i),
             _ => None,
         };
+        let title = if row.id == RowId::AppSearch && !s.apps_filter.trim().is_empty() {
+            row.title.clone()
+        } else {
+            settings_row_title(row.id, &row.title)
+        };
+        let value = match row.id {
+            RowId::Accent => String::new(),
+            RowId::HdmiProfiles | RowId::DebugGpu => row.value.clone(),
+            RowId::VideoOutput if !v.ctx.display.primary.is_empty() => row.value.clone(),
+            RowId::AudioOutput if v.ctx.sys.sinks.iter().any(|sink| sink.is_default) => {
+                row.value.clone()
+            }
+            RowId::NetworkStatus
+                if v.ctx.sys.net.as_ref().is_some_and(|net| {
+                    net.connections
+                        .iter()
+                        .any(|conn| !catostv_core::vpn::is_vpn_type(&conn.kind))
+                }) =>
+            {
+                row.value.clone()
+            }
+            _ => tr(&row.value),
+        };
         widgets::list_row_under_highlight(
             &list,
             rect,
             &ListRow {
-                title: &row.title,
-                subtitle,
-                value: if accent_row { "" } else { &row.value },
+                title: &title,
+                subtitle: &subtitle,
+                value: &value,
                 kind: Some(kind),
                 icon: if app.is_some() {
                     Some("")
@@ -2458,7 +2528,7 @@ fn draw_settings(c: &C, v: &ShellView) {
                 392.0,
                 y0 + 28.0,
                 Align2::LEFT_CENTER,
-                &format!("What's new in {version}"),
+                &tr("What's new in %1").replace("%1", version),
                 17.0,
                 theme::text(),
                 Weight::Semibold,
@@ -2537,10 +2607,10 @@ fn quick_tile(item: QuickItem, ctx: &ShellContext) -> (&'static str, &'static st
                 if wired { "ethernet" } else { "wifi" },
                 "Network",
                 match (wired, wifi, sys.wifi_on) {
-                    (true, _, _) => "Ethernet".into(),
+                    (true, _, _) => tr("Ethernet"),
                     (false, Some(n), _) => n,
-                    (false, None, Some(false)) => "Wi-Fi off".into(),
-                    _ => "Not connected".into(),
+                    (false, None, Some(false)) => tr("Wi-Fi off"),
+                    _ => tr("Not connected"),
                 },
                 wired || sys.net.as_ref().is_some_and(|n| n.online),
             )
@@ -2556,17 +2626,17 @@ fn quick_tile(item: QuickItem, ctx: &ShellContext) -> (&'static str, &'static st
                 "bluetooth",
                 "Bluetooth",
                 if !sys.bluetooth.available {
-                    "Unavailable".into()
+                    tr("Unavailable")
                 } else if !sys.bluetooth.powered {
-                    "Off".into()
+                    tr("Off")
                 } else {
                     match connected.as_slice() {
-                        [] => "On".into(),
+                        [] => tr("On"),
                         [one] => match one.battery {
                             Some(b) => format!("{} · {b}%", one.name),
                             None => one.name.clone(),
                         },
-                        many => format!("{} devices", many.len()),
+                        many => tr("%1 devices").replace("%1", &many.len().to_string()),
                     }
                 },
                 sys.bluetooth.powered,
@@ -2579,8 +2649,8 @@ fn quick_tile(item: QuickItem, ctx: &ShellContext) -> (&'static str, &'static st
                 "VPN",
                 match (on, sys.vpns.is_empty()) {
                     (Some(v), _) => v.name.clone(),
-                    (None, true) => "Not set up".into(),
-                    (None, false) => "Off".into(),
+                    (None, true) => tr("Not set up"),
+                    (None, false) => tr("Off"),
                 },
                 on.is_some(),
             )
@@ -2626,7 +2696,7 @@ fn draw_power(c: &C, index: usize) {
     let m = widgets::modal(c, w, 280.0);
     c.hit(m, Target::Item(usize::MAX));
     let (mx, my) = c.to_design(m.min);
-    let y = modal_header(c, mx, my, Some("power"), "Power", w) + 6.0;
+    let y = modal_header(c, mx, my, Some("power"), &tr("Power"), w) + 6.0;
     for (k, item) in POWER_ITEMS.iter().enumerate() {
         let t = focus_t(c, ("power", k), index == k);
         let off = *item == shell::PowerItem::PowerOff;
@@ -2675,7 +2745,7 @@ fn draw_power(c: &C, index: usize) {
             cx,
             ry + 86.0,
             Align2::CENTER_CENTER,
-            item.label(),
+            &tr(item.label()),
             16.0,
             widgets::mix(theme::text(), on, t),
             Weight::Semibold,
@@ -2686,7 +2756,7 @@ fn draw_power(c: &C, index: usize) {
         mx + w / 2.0,
         y + th + 28.0,
         Align2::CENTER_CENTER,
-        "Back to cancel",
+        &tr("Back to cancel"),
         13.0,
         theme::text3(),
         Weight::Regular,
@@ -2732,7 +2802,7 @@ fn qs_panel(c: &C, icon: &str, title: &str) -> f32 {
         940.0,
         66.0,
         Align2::LEFT_CENTER,
-        title,
+        &tr(title),
         24.0,
         theme::text(),
         Weight::Semibold,
@@ -2820,7 +2890,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let mut top = 150.0;
             if off > 0 {
                 let app = s.quick_app.clone().unwrap_or(QuickApp {
-                    name: "App".into(),
+                    name: tr("App"),
                     mouse: None,
                 });
                 c.text(
@@ -2835,10 +2905,11 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 let items = s.quick_app_items();
                 let (step, w) = (184.0, 172.0);
                 for (k, item) in items.iter().enumerate() {
-                    let (icon, label, on) = match item {
+                    let (icon, label_, on) = match item {
                         QuickAppItem::Mouse => ("pointer", "Mouse", app.mouse == Some(true)),
                         QuickAppItem::Close => ("close", "Close", false),
                     };
+                    let label = tr(label_);
                     let x = 868.0 + k as f32 * step;
                     let t = focus_t(c, ("quick-app", k), *index == k);
                     let base = c.r(x, 162.0, w, 64.0);
@@ -2857,7 +2928,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                         x + w / 2.0,
                         208.0,
                         Align2::CENTER_CENTER,
-                        &c.fit(label, w - 8.0, 12.5, Weight::Medium),
+                        &c.fit(&label, w - 8.0, 12.5, Weight::Medium),
                         12.5,
                         if t > 0.5 {
                             theme::text()
@@ -2875,6 +2946,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             }
             for (i, item) in QUICK_ITEMS.iter().enumerate() {
                 let (icon, label, state, active) = quick_tile(*item, ctx);
+                let label = tr(label);
                 let x = 868.0 + (i % QUICK_COLS) as f32 * 184.0;
                 let y = top + (i / QUICK_COLS) as f32 * 108.0;
                 let t = focus_t(c, ("quick", i), *index == off + i);
@@ -2890,7 +2962,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                     x + 66.0,
                     ty,
                     Align2::LEFT_CENTER,
-                    &c.fit(label, 96.0, label_size, Weight::Medium),
+                    &c.fit(&label, 96.0, label_size, Weight::Medium),
                     label_size,
                     theme::text(),
                     Weight::Medium,
@@ -3009,18 +3081,20 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 theme::text(),
                 Weight::Semibold,
             );
-            let state = if a.installed { "" } else { "Not installed" };
+            let state = tr(if a.installed { "" } else { "Not installed" });
             let mut sx = mx + 114.0;
             if a.running {
                 widgets::running_dot(c, sx + 5.0, my + 76.0);
                 sx += 18.0;
             }
-            status_line(c, sx, my + 76.0, state);
+            status_line(c, sx, my + 76.0, &state);
+            let names: Vec<String> = opts.iter().map(|o| tr(o.label())).collect();
             let labels: Vec<(&str, ButtonStyle)> = opts
                 .iter()
-                .map(|o| {
+                .zip(&names)
+                .map(|(o, n)| {
                     (
-                        o.label(),
+                        n.as_str(),
                         match o {
                             AppOption::Close | AppOption::Uninstall => ButtonStyle::Danger,
                             AppOption::Open | AppOption::Resume => ButtonStyle::Primary,
@@ -3035,17 +3109,23 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
         Overlay::QuickNetwork { index } => {
             let y = qs_panel(c, "globe", "Network");
             let sys = ctx.sys;
-            let eth = sys.ethernet.as_ref().map(settings::ethernet_summary);
+            let eth = sys
+                .ethernet
+                .as_ref()
+                .map(|e| tr(&settings::ethernet_summary(e)));
             let nets = s.wifi_results();
             let rows_ids = s.quick_net_rows(ctx);
             let status = match (&s.wifi_scan, &s.wifi_connecting) {
-                (_, Some(ssid)) => format!("Joining {ssid}…"),
+                (_, Some(ssid)) => tr("Joining %1…").replace("%1", ssid),
                 _ if sys.wifi_on != Some(true) => String::new(),
-                (Scan::Busy, _) => "Searching…".to_string(),
-                (Scan::Failed(e), _) => e.clone(),
-                (Scan::Done(n), _) if n.is_empty() => "No Wi-Fi networks found".to_string(),
+                (Scan::Busy, _) => tr("Searching…"),
+                (Scan::Failed(e), _) => tr(e),
+                (Scan::Done(n), _) if n.is_empty() => tr("No Wi-Fi networks found"),
                 _ => String::new(),
             };
+            let l_eth = tr("Ethernet");
+            let l_connected = tr("Connected");
+            let l_again = tr("Search again");
             let rows: Vec<ListRow> = rows_ids
                 .iter()
                 .map(|r| match r {
@@ -3058,20 +3138,20 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                         icon: Some("ethernet"),
                         subtitle: eth.as_deref().unwrap_or(""),
                         kind: Some(RowKind::Action),
-                        ..ListRow::simple("Ethernet")
+                        ..ListRow::simple(&l_eth)
                     },
                     shell::NetRow::Wifi(i) => {
                         let n = &nets[*i];
                         ListRow {
                             icon: Some(if n.secure { "lock" } else { "wifi" }),
-                            subtitle: if n.in_use { "Connected" } else { "" },
+                            subtitle: if n.in_use { &l_connected } else { "" },
                             ..ListRow::simple(&n.ssid)
                         }
                     }
                     shell::NetRow::ScanAgain => ListRow {
                         icon: Some("refresh"),
                         kind: Some(RowKind::Action),
-                        ..ListRow::simple("Search again")
+                        ..ListRow::simple(&l_again)
                     },
                 })
                 .collect();
@@ -3094,23 +3174,25 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 .iter()
                 .map(|d| {
                     if s.bt_busy.as_deref() == Some(d.address.as_str()) {
-                        "Connecting…".into()
+                        tr("Connecting…")
                     } else if shell::bt_connected(sys, &d.address) {
-                        shell::bt_connected_label(sys, &d.address)
+                        tr(&shell::bt_connected_label(sys, &d.address))
                     } else if shell::bt_unpaired(sys, &d.address) {
-                        "Pair again".into()
+                        tr("Pair again")
                     } else {
-                        "Not connected".into()
+                        tr("Not connected")
                     }
                 })
                 .collect();
+            let l_pair = tr("Pair a new device");
+            let l_bt = tr("Bluetooth");
             let rows: Vec<ListRow> = rows_ids
                 .iter()
                 .map(|r| match r {
                     shell::BtRow::Switch => ListRow {
                         icon: Some("bluetooth"),
                         kind: Some(RowKind::Toggle(Some(sys.bluetooth.powered))),
-                        ..ListRow::simple("Bluetooth")
+                        ..ListRow::simple(&l_bt)
                     },
                     shell::BtRow::Device(i) => ListRow {
                         icon: Some("bluetooth"),
@@ -3120,7 +3202,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                     shell::BtRow::Pair => ListRow {
                         icon: Some("plus"),
                         kind: Some(RowKind::Action),
-                        ..ListRow::simple("Pair a new device")
+                        ..ListRow::simple(&l_pair)
                     },
                 })
                 .collect();
@@ -3173,11 +3255,12 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             ];
             let mut fy = y + 8.0;
             for (k, val) in facts {
+                let k = tr(k);
                 c.text(
                     872.0,
                     fy,
                     Align2::LEFT_CENTER,
-                    k,
+                    &k,
                     14.0,
                     theme::text3(),
                     Weight::Medium,
@@ -3193,24 +3276,35 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 );
                 fy += 26.0;
             }
-            let rows: Vec<ListRow> = s
-                .eth_rows()
+            let eth_rows = s.eth_rows();
+            let method = tr(if d.manual { "Manual" } else { "Automatic" });
+            let l_ip = tr("IP settings");
+            let l_save = tr("Save");
+            let field_labels: Vec<String> = eth_rows
                 .iter()
                 .map(|r| match r {
+                    shell::EthRow::Field(f) => tr(f.label()),
+                    _ => String::new(),
+                })
+                .collect();
+            let rows: Vec<ListRow> = eth_rows
+                .iter()
+                .enumerate()
+                .map(|(j, r)| match r {
                     shell::EthRow::Method => ListRow {
-                        value: if d.manual { "Manual" } else { "Automatic" },
+                        value: &method,
                         kind: Some(RowKind::Choice),
-                        ..ListRow::simple("IP settings")
+                        ..ListRow::simple(&l_ip)
                     },
                     shell::EthRow::Field(f) => ListRow {
                         value: f.value(d),
                         kind: Some(RowKind::Action),
-                        ..ListRow::simple(f.label())
+                        ..ListRow::simple(&field_labels[j])
                     },
                     shell::EthRow::Save => ListRow {
                         icon: Some("check"),
                         kind: Some(RowKind::Action),
-                        ..ListRow::simple("Save")
+                        ..ListRow::simple(&l_save)
                     },
                 })
                 .collect();
@@ -3220,14 +3314,14 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 760.0, 470.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("ethernet"), field.label(), 760.0);
+            let y = modal_header(c, mx, my, Some("ethernet"), &tr(field.label()), 760.0);
             widgets::keyboard(
                 c,
                 osk,
                 mx + 40.0,
                 y - 8.0,
                 680.0,
-                field.label(),
+                &tr(field.label()),
                 true,
                 "eth-osk",
                 &|r, col| Target::OverlayKey(r, col),
@@ -3244,13 +3338,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 mx + 40.0,
                 y - 8.0,
                 680.0,
-                "Password",
+                &tr("Password"),
                 s.wifi_connecting.is_none(),
                 "wifi-osk",
                 &|r, col| Target::OverlayKey(r, col),
             );
             if s.wifi_connecting.is_some() {
-                widgets::busy_line(c, mx + 40.0, my + 446.0, "Joining…", true, v.now);
+                widgets::busy_line(c, mx + 40.0, my + 446.0, &tr("Joining…"), true, v.now);
             }
         }
         Overlay::DebugPassword { osk, first } => {
@@ -3262,14 +3356,14 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             } else {
                 "New password for catostv"
             };
-            let y = modal_header(c, mx, my, Some("lock"), title, 760.0);
+            let y = modal_header(c, mx, my, Some("lock"), &tr(title), 760.0);
             widgets::keyboard(
                 c,
                 osk,
                 mx + 40.0,
                 y - 8.0,
                 680.0,
-                "Password",
+                &tr("Password"),
                 true,
                 "debug-osk",
                 &|r, col| Target::OverlayKey(r, col),
@@ -3286,12 +3380,12 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
             let busy = s.bt_busy.is_some() || matches!(s.bt_scan, Scan::Busy);
-            let y = modal_header(c, mx, my, Some("bluetooth"), "Pair a device", 640.0);
+            let y = modal_header(c, mx, my, Some("bluetooth"), &tr("Pair a device"), 640.0);
             let status = match (&s.bt_scan, &s.bt_busy) {
-                (_, Some(_)) => "Pairing…".to_string(),
-                (Scan::Busy, _) => "Searching. Put your device in pairing mode".into(),
-                (Scan::Failed(e), _) => e.clone(),
-                (Scan::Done(d), _) if d.is_empty() => "No devices found".into(),
+                (_, Some(_)) => tr("Pairing…"),
+                (Scan::Busy, _) => tr("Searching. Put your device in pairing mode"),
+                (Scan::Failed(e), _) => tr(e),
+                (Scan::Done(d), _) if d.is_empty() => tr("No devices found"),
                 _ => String::new(),
             };
             widgets::busy_line(c, mx + 36.0, y - 18.0, &status, busy && !radar, v.now);
@@ -3301,12 +3395,14 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             }
             let y = y + extra;
             let found = s.bt_scan.items();
+            let l_pairing = tr("Pairing…");
+            let l_again = tr("Search again");
             let mut rows: Vec<ListRow> = found
                 .iter()
                 .map(|d| ListRow {
                     icon: Some("bluetooth"),
                     value: if s.bt_busy.as_deref() == Some(d.address.as_str()) {
-                        "Pairing…"
+                        &l_pairing
                     } else {
                         ""
                     },
@@ -3316,7 +3412,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             rows.push(ListRow {
                 icon: Some("refresh"),
                 kind: Some(RowKind::Action),
-                ..ListRow::simple("Search again")
+                ..ListRow::simple(&l_again)
             });
             modal_list(c, "bt", mx + 32.0, y, 576.0, &rows, *index, 6);
         }
@@ -3329,7 +3425,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                     if s.vpn_busy.as_deref() == Some(v.uuid.as_str())
                         || v.state == catostv_core::vpn::State::Connecting
                     {
-                        "Connecting…".into()
+                        tr("Connecting…")
                     } else {
                         v.kind.label().to_string()
                     }
@@ -3345,11 +3441,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                     ..ListRow::simple(&v.name)
                 })
                 .collect();
+            let l_vpn_sub = tr("From a WireGuard or OpenVPN file");
+            let l_vpn_add = tr("Add a VPN");
             rows.push(ListRow {
                 icon: Some("plus"),
-                subtitle: "From a WireGuard or OpenVPN file",
+                subtitle: &l_vpn_sub,
                 kind: Some(RowKind::Action),
-                ..ListRow::simple("Add a VPN")
+                ..ListRow::simple(&l_vpn_add)
             });
             modal_list(c, "qs-vpn", 868.0, y, 360.0, &rows, *index, 9);
         }
@@ -3362,18 +3460,21 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
             let y = modal_header(c, mx, my, Some("lock"), &v.name, 460.0);
-            let auto = if v.autoconnect {
+            let auto = tr(if v.autoconnect {
                 "Connect by itself: on"
             } else {
                 "Connect by itself: off"
-            };
+            });
+            let l_off = tr("Turn off");
+            let l_on = tr("Turn on");
+            let l_rm = tr("Remove");
             let labels: Vec<(&str, ButtonStyle)> = opts
                 .iter()
                 .map(|o| match o {
-                    shell::VpnOption::Switch if v.on() => ("Turn off", ButtonStyle::Primary),
-                    shell::VpnOption::Switch => ("Turn on", ButtonStyle::Primary),
-                    shell::VpnOption::Autoconnect => (auto, ButtonStyle::Secondary),
-                    shell::VpnOption::Remove => ("Remove", ButtonStyle::Danger),
+                    shell::VpnOption::Switch if v.on() => (l_off.as_str(), ButtonStyle::Primary),
+                    shell::VpnOption::Switch => (l_on.as_str(), ButtonStyle::Primary),
+                    shell::VpnOption::Autoconnect => (auto.as_str(), ButtonStyle::Secondary),
+                    shell::VpnOption::Remove => (l_rm.as_str(), ButtonStyle::Danger),
                 })
                 .collect();
             button_column(c, "vpnopt", mx + 32.0, y, 396.0, &labels, *index);
@@ -3383,13 +3484,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 760.0, list_modal_h(files.len().max(1), 7) + 24.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("lock"), "Add a VPN", 760.0);
+            let y = modal_header(c, mx, my, Some("lock"), &tr("Add a VPN"), 760.0);
             let status = match &s.vpn_files {
-                Scan::Busy => "Looking for VPN files…".to_string(),
+                Scan::Busy => tr("Looking for VPN files…"),
                 Scan::Done(f) if f.is_empty() => {
-                    "Put your .conf or .ovpn file in Downloads, then reopen Add a VPN".into()
+                    tr("Put your .conf or .ovpn file in Downloads, then reopen Add a VPN")
                 }
-                _ => "Pick the file your VPN provider gave you".into(),
+                _ => tr("Pick the file your VPN provider gave you"),
             };
             widgets::busy_line(
                 c,
@@ -3434,11 +3535,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
             let y = modal_header(c, mx, my, Some("bluetooth"), &name, 420.0);
+            let names: Vec<String> = BT_OPTIONS.iter().map(|o| tr(o.label())).collect();
             let labels: Vec<(&str, ButtonStyle)> = BT_OPTIONS
                 .iter()
-                .map(|o| {
+                .zip(&names)
+                .map(|(o, n)| {
                     (
-                        o.label(),
+                        n.as_str(),
                         match o {
                             shell::BtOption::Forget => ButtonStyle::Danger,
                             shell::BtOption::Connect => ButtonStyle::Primary,
@@ -3458,11 +3561,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
             let y = modal_header(c, mx, my, Some("phone"), &d.name, 420.0);
+            let names: Vec<String> = opts.iter().map(|o| tr(o.label())).collect();
             let labels: Vec<(&str, ButtonStyle)> = opts
                 .iter()
-                .map(|o| {
+                .zip(&names)
+                .map(|(o, n)| {
                     (
-                        o.label(),
+                        n.as_str(),
                         match o {
                             shell::KdeOption::Unpair | shell::KdeOption::Decline => {
                                 ButtonStyle::Danger
@@ -3482,7 +3587,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, width, list_modal_h(ctx.video_outputs().count() + 1, 6));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("display"), "TV output", width);
+            let y = modal_header(c, mx, my, Some("display"), &tr("TV output"), width);
             let outputs: Vec<_> = ctx.video_outputs().collect();
             let names: Vec<_> = outputs.iter().map(|o| o.display_name()).collect();
             let mut rows = vec![ListRow {
@@ -3509,18 +3614,20 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
             let name = ctx.output().map(|o| o.display_name()).unwrap_or_default();
-            let y = modal_header(c, mx, my, Some("display"), "Resolution", 560.0);
+            let y = modal_header(c, mx, my, Some("display"), &tr("Resolution"), 560.0);
             status_line(c, mx + 36.0, y - 18.0, &name);
             let modes = s.menu_modes(ctx);
-            let labels: Vec<String> = modes.iter().map(|m| m.label()).collect();
+            let labels: Vec<String> = modes.iter().map(|m| tr(&m.label())).collect();
+            let l_current = tr("Current");
+            let l_recommended = tr("Recommended");
             let rows: Vec<ListRow> = modes
                 .iter()
                 .zip(&labels)
                 .map(|(m, l)| ListRow {
                     value: if m.current {
-                        "Current"
+                        &l_current
                     } else if m.preferred {
-                        "Recommended"
+                        &l_recommended
                     } else {
                         ""
                     },
@@ -3538,7 +3645,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 mx,
                 my,
                 Some("android"),
-                "Google Play certification",
+                &tr("Google Play certification"),
                 640.0,
             );
             let id = v
@@ -3546,12 +3653,12 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 .sys
                 .gsf_id
                 .clone()
-                .unwrap_or_else(|| "not available yet".into());
+                .unwrap_or_else(|| tr("not available yet"));
             c.paragraph(
                 mx + 36.0,
                 y - 8.0,
                 568.0,
-                "Google only lets certified devices sign in. Once, on a phone or computer, open google.com/android/uncertified, sign in with your Google account and enter this id. Then sign in to Google Play on the TV (a restart may be needed).",
+                &tr("Google only lets certified devices sign in. Once, on a phone or computer, open google.com/android/uncertified, sign in with your Google account and enter this id. Then sign in to Google Play on the TV (a restart may be needed)."),
                 15.0,
                 theme::text2(),
                 Weight::Regular,
@@ -3568,7 +3675,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 Weight::Semibold,
             );
             let rect = c.r(mx + 36.0, y + 160.0, 216.0, 52.0);
-            widgets::button(c, rect, "OK", ButtonStyle::Primary, 1.0);
+            widgets::button(c, rect, &tr("OK"), ButtonStyle::Primary, 1.0);
             c.hit(rect, Target::Item(0));
         }
         Overlay::StoreChoice { index } => {
@@ -3601,17 +3708,18 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 640.0, 296.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("refresh"), RESET_TITLE, 640.0);
+            let y = modal_header(c, mx, my, Some("refresh"), &tr(RESET_TITLE), 640.0);
             c.paragraph(
                 mx + 36.0,
                 y - 14.0,
                 568.0,
-                RESET_TEXT,
+                &tr(RESET_TEXT),
                 15.0,
                 theme::text2(),
                 Weight::Regular,
             );
             for (k, label) in ["Cancel", "Reset Android"].iter().enumerate() {
+                let label = &tr(label);
                 let focused = *index == k;
                 let t = focus_t(c, ("reset", k), focused);
                 let rect = c.r(mx + 36.0 + k as f32 * 292.0, my + 214.0, 276.0, 52.0);
@@ -3634,7 +3742,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 mx + 280.0,
                 my + 150.0,
                 Align2::CENTER_CENTER,
-                &format!("Press the button for {}", action.label()),
+                &tr("Press the button for %1").replace("%1", &tr(action.label())),
                 22.0,
                 theme::text(),
                 Weight::Semibold,
@@ -3643,7 +3751,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 mx + 280.0,
                 my + 188.0,
                 Align2::CENTER_CENTER,
-                "On the controller · Back cancels",
+                &tr("On the controller · Back cancels"),
                 14.0,
                 theme::text3(),
                 Weight::Regular,
@@ -3653,10 +3761,12 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 520.0, 224.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let title = format!("Pair with {}?", c.fit(name, 300.0, 22.0, Weight::Semibold));
+            let title =
+                tr("Pair with %1?").replace("%1", &c.fit(name, 300.0, 22.0, Weight::Semibold));
             let y = modal_header(c, mx, my, Some("phone"), &title, 520.0);
             status_line(c, mx + 36.0, y - 14.0, "KDE Connect");
             for (k, label) in ["Accept", "Decline"].iter().enumerate() {
+                let label = &tr(label);
                 let focused = *index == k;
                 let t = focus_t(c, ("kde", k), focused);
                 let rect = c.r(mx + 36.0 + k as f32 * 232.0, y + 30.0, 216.0, 52.0);
@@ -3678,7 +3788,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             } else {
                 "Keep this resolution?"
             };
-            let y = modal_header(c, mx, my, Some("display"), title, 520.0);
+            let y = modal_header(c, mx, my, Some("display"), &tr(title), 520.0);
             let left = v.confirm_left.unwrap_or(shell::DISPLAY_CONFIRM_SECS);
             let new = s
                 .display_pending
@@ -3686,29 +3796,31 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 .map(|p| p.new.label())
                 .unwrap_or_default();
             let line = if s.hdr_pending {
-                format!("Turning HDR off in {left} s")
+                tr("Turning HDR off in %1 s").replace("%1", &left.to_string())
             } else if new.is_empty() {
-                format!("Reverting in {left} s")
+                tr("Reverting in %1 s").replace("%1", &left.to_string())
             } else {
-                format!("{new} · reverting in {left} s")
+                tr("%1 · reverting in %2 s")
+                    .replace("%1", &new)
+                    .replace("%2", &left.to_string())
             };
             status_line(c, mx + 36.0, y - 14.0, &line);
             for (k, item) in CONFIRM_ITEMS.iter().enumerate() {
                 let focused = *index == k;
                 let t = focus_t(c, ("confirm", k), focused);
                 let rect = c.r(mx + 36.0 + k as f32 * 232.0, y + 30.0, 216.0, 52.0);
-                let label = match item {
+                let label = tr(match item {
                     shell::ConfirmItem::Keep => "Keep",
                     shell::ConfirmItem::Revert if s.hdr_pending => "Turn off",
                     shell::ConfirmItem::Revert => "Revert",
-                };
+                });
                 // The focused choice carries the accent; Revert starts focused.
                 let style = if focused {
                     ButtonStyle::Primary
                 } else {
                     ButtonStyle::Secondary
                 };
-                widgets::button(c, rect, label, style, t);
+                widgets::button(c, rect, &label, style, t);
                 c.hit(rect, Target::Item(k));
             }
         }
@@ -3718,7 +3830,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, width, list_modal_h(LAYOUTS.len(), 8));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("keyboard"), "Keyboard layout", width);
+            let y = modal_header(c, mx, my, Some("keyboard"), &tr("Keyboard layout"), width);
             let rows: Vec<ListRow> = LAYOUTS
                 .iter()
                 .map(|&(layout, name, _)| ListRow {
@@ -3747,7 +3859,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, width, list_modal_h(profiles.len(), 6));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("speaker"), "HDMI audio format", width);
+            let y = modal_header(c, mx, my, Some("speaker"), &tr("HDMI audio format"), width);
             let rows: Vec<ListRow> = profiles
                 .iter()
                 .map(|p| ListRow {
@@ -3773,7 +3885,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, width, list_modal_h(SshMode::ALL.len(), 3));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("terminal"), "Debug SSH", width);
+            let y = modal_header(c, mx, my, Some("terminal"), &tr("Debug SSH"), width);
             let rows = SshMode::ALL.map(|mode| ListRow {
                 subtitle: if mode == SshMode::Always && !ctx.sys.debug.password_changed {
                     "SSH key required with the default password"
@@ -3793,14 +3905,22 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 560.0, list_modal_h(ctx.sys.sinks.len(), 6));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("speaker"), "Sound output", 560.0);
+            let y = modal_header(c, mx, my, Some("speaker"), &tr("Sound output"), 560.0);
+            let subs: Vec<String> = ctx
+                .sys
+                .sinks
+                .iter()
+                .map(|snk| tr(snk.kind.label()))
+                .collect();
+            let l_current = tr("Current");
             let rows: Vec<ListRow> = ctx
                 .sys
                 .sinks
                 .iter()
-                .map(|snk| ListRow {
-                    subtitle: snk.kind.label(),
-                    value: if snk.is_default { "Current" } else { "" },
+                .zip(&subs)
+                .map(|(snk, sub)| ListRow {
+                    subtitle: sub,
+                    value: if snk.is_default { &l_current } else { "" },
                     ..ListRow::simple(&snk.name)
                 })
                 .collect();
@@ -3811,14 +3931,14 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 760.0, 470.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("search"), "Search Flathub", 760.0);
+            let y = modal_header(c, mx, my, Some("search"), &tr("Search Flathub"), 760.0);
             widgets::keyboard(
                 c,
                 osk,
                 mx + 40.0,
                 y - 8.0,
                 680.0,
-                "App name",
+                &tr("App name"),
                 true,
                 "store-osk",
                 &|r, col| Target::OverlayKey(r, col),
@@ -3828,14 +3948,14 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 760.0, 470.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("search"), "Search apps", 760.0);
+            let y = modal_header(c, mx, my, Some("search"), &tr("Search apps"), 760.0);
             widgets::keyboard(
                 c,
                 osk,
                 mx + 40.0,
                 y - 8.0,
                 680.0,
-                "App name",
+                &tr("App name"),
                 true,
                 "apps-osk",
                 &|r, col| Target::OverlayKey(r, col),
@@ -3845,11 +3965,11 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
             let m = widgets::modal(c, 700.0, 520.0);
             c.hit(m, Target::Item(0));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("keyboard"), "Keys", 700.0);
+            let y = modal_header(c, mx, my, Some("keyboard"), &tr("Keys"), 700.0);
             let h = widgets::key_guide(c, mx + 40.0, y - 10.0, 620.0, 48.0);
             let t = focus_t(c, "keys-ok", true);
             let rect = c.r(mx + 40.0, y + h, 180.0, 50.0);
-            widgets::button(c, rect, "Got it", ButtonStyle::Primary, t);
+            widgets::button(c, rect, &tr("Got it"), ButtonStyle::Primary, t);
         }
         Overlay::ApkList { index } => {
             // Folder / APK picker: any storage, only
@@ -3862,7 +3982,7 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 .apk_stack
                 .last()
                 .map(|(d, _)| d.rsplit('/').next().unwrap_or(d).to_string())
-                .unwrap_or_else(|| "Install an Android app".to_string());
+                .unwrap_or_else(|| tr("Install an Android app"));
             let y = modal_header(
                 c,
                 mx,
@@ -3876,13 +3996,13 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
                 760.0,
             );
             let status = match &s.apks {
-                Scan::Busy => "Looking…".to_string(),
-                Scan::Failed(e) => e.clone(),
+                Scan::Busy => tr("Looking…"),
+                Scan::Failed(e) => tr(e),
                 Scan::Done(found) if found.is_empty() => {
-                    "No folders or APK files here. Back goes up".into()
+                    tr("No folders or APK files here. Back goes up")
                 }
-                _ if s.apk_stack.is_empty() => "Choose where your APK is".into(),
-                _ => "OK opens a folder or installs an APK · Back goes up".into(),
+                _ if s.apk_stack.is_empty() => tr("Choose where your APK is"),
+                _ => tr("OK opens a folder or installs an APK · Back goes up"),
             };
             let busy = matches!(s.apks, Scan::Busy);
             widgets::busy_line(c, mx + 36.0, y - 18.0, &status, busy, v.now);
@@ -3961,7 +4081,8 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
     let byline = [developer.as_deref(), shell::remote_fit(&item.id)]
         .into_iter()
         .flatten()
-        .collect::<Vec<_>>()
+        .map(tr)
+        .collect::<Vec<String>>()
         .join("  ·  ");
     c.text(
         230.0,
@@ -3995,7 +4116,7 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
             shell::StoreAction::Install | shell::StoreAction::Open => ButtonStyle::Primary,
             shell::StoreAction::Remove => ButtonStyle::Secondary,
         };
-        widgets::button(c, rect, a.label(), style, t);
+        widgets::button(c, rect, &tr(a.label()), style, t);
         c.hit(rect, Target::Item(k));
     }
     let after_buttons =
@@ -4013,9 +4134,9 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
     let mut y = 300.0;
     match details {
         Some(shell::Details::Loading) | None => {
-            widgets::busy_line(c, 64.0, y + 10.0, "Loading details…", true, v.now);
+            widgets::busy_line(c, 64.0, y + 10.0, &tr("Loading details…"), true, v.now);
         }
-        Some(shell::Details::Failed(e)) => status_line(c, 64.0, y + 10.0, e),
+        Some(shell::Details::Failed(e)) => status_line(c, 64.0, y + 10.0, &tr(e)),
         Some(shell::Details::Ready(d)) => {
             let mut text = String::new();
             for p in &d.description {
@@ -4107,7 +4228,7 @@ fn choice_sheet(
         mx + 440.0,
         my + 46.0,
         Align2::CENTER_CENTER,
-        title,
+        &tr(title),
         26.0,
         theme::text(),
         Weight::Semibold,
@@ -4116,12 +4237,15 @@ fn choice_sheet(
         mx + 440.0,
         my + 78.0,
         Align2::CENTER_CENTER,
-        subtitle,
+        &tr(subtitle),
         14.0,
         theme::text3(),
         Weight::Regular,
     );
-    for (i, (icon, title, blurb, tag)) in cards.iter().enumerate() {
+    for (i, (icon, title_, blurb_, tag_)) in cards.iter().enumerate() {
+        let title = tr(title_);
+        let blurb = tr(blurb_);
+        let tag = tr(tag_);
         let x = mx + 44.0 + i as f32 * 408.0;
         let rect = c.r(x, my + 108.0, 384.0, 232.0);
         let t = focus_t(c, (key, i), index == i);
@@ -4139,12 +4263,12 @@ fn choice_sheet(
             x + 98.0,
             my + 160.0,
             Align2::LEFT_CENTER,
-            title,
+            &title,
             22.0,
             theme::text(),
             Weight::Semibold,
         );
-        let pill_w = c.text_width(tag, 12.5, Weight::Semibold) + 20.0;
+        let pill_w = c.text_width(&tag, 12.5, Weight::Semibold) + 20.0;
         let px = x + 384.0 - 24.0 - pill_w;
         let pill = c.r(px, my + 148.0, pill_w, 24.0);
         c.fill(
@@ -4156,7 +4280,7 @@ fn choice_sheet(
             px + pill_w / 2.0,
             my + 160.0,
             Align2::CENTER_CENTER,
-            tag,
+            &tag,
             12.5,
             theme::text(),
             Weight::Semibold,
@@ -4165,7 +4289,7 @@ fn choice_sheet(
             x + 28.0,
             my + 204.0,
             328.0,
-            blurb,
+            &blurb,
             15.0,
             theme::text2(),
             Weight::Regular,
@@ -4174,7 +4298,7 @@ fn choice_sheet(
             x + 192.0,
             my + 306.0,
             Align2::CENTER_CENTER,
-            if index == i { "OK to choose" } else { "" },
+            &tr(if index == i { "OK to choose" } else { "" }),
             13.5,
             theme::text3(),
             Weight::Medium,
@@ -4189,12 +4313,12 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
             let panel = widgets::modal(c, 384.0, 480.0);
             let (x, y) = c.to_design(panel.min);
             c.hit(panel, Target::Item(usize::MAX));
-            modal_header(c, x, y, Some("lock"), entry.title(), 384.0);
+            modal_header(c, x, y, Some("lock"), &tr(entry.title()), 384.0);
             c.text(
                 x + 32.0,
                 y + 82.0,
                 Align2::LEFT_CENTER,
-                "Enter four digits to continue",
+                &tr("Enter four digits to continue"),
                 16.0,
                 theme::text2(),
                 Weight::Regular,
@@ -4212,7 +4336,7 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
                     x + 32.0,
                     y + 147.0,
                     Align2::LEFT_CENTER,
-                    &c.fit(error, 320.0, 15.0, Weight::Medium),
+                    &c.fit(&tr(error), 320.0, 15.0, Weight::Medium),
                     15.0,
                     theme::rgb(theme::DANGER),
                     Weight::Medium,
@@ -4232,7 +4356,7 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
                 widgets::button(
                     c,
                     rect,
-                    label,
+                    &tr(label),
                     ButtonStyle::Secondary,
                     focus_t(c, ("hidden-pin", entry.ticket, index), entry.index == index),
                 );
@@ -4242,7 +4366,7 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
                 x + 32.0,
                 y + 448.0,
                 Align2::LEFT_CENTER,
-                "Back to cancel",
+                &tr("Back to cancel"),
                 14.0,
                 theme::text3(),
                 Weight::Regular,
@@ -4252,16 +4376,16 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
             let panel = widgets::modal(c, 700.0, 620.0);
             let (x, y) = c.to_design(panel.min);
             c.hit(panel, Target::Item(usize::MAX));
-            let top = modal_header(c, x, y, Some("lock"), "Hidden apps", 700.0);
+            let top = modal_header(c, x, y, Some("lock"), &tr("Hidden apps"), 700.0);
             c.text(
                 x + 40.0,
                 top + 6.0,
                 Align2::LEFT_TOP,
-                if v.ctx.sys.hidden_apps.is_empty() {
+                &tr(if v.ctx.sys.hidden_apps.is_empty() {
                     "No hidden apps"
                 } else {
                     "OK to open · Hold OK for options"
-                },
+                }),
                 15.0,
                 theme::text2(),
                 Weight::Regular,
@@ -4276,13 +4400,15 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
                     ..ListRow::simple(&app.entry.name)
                 })
                 .collect();
+            let l_pin = tr("Change PIN");
+            let l_back = tr("Back");
             rows.push(ListRow {
                 icon: Some("key"),
-                ..ListRow::simple("Change PIN")
+                ..ListRow::simple(&l_pin)
             });
             rows.push(ListRow {
                 icon: Some("back"),
-                ..ListRow::simple("Back")
+                ..ListRow::simple(&l_back)
             });
             modal_list(
                 c,
@@ -4296,21 +4422,25 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
             );
         }
         Overlay::HiddenAppOptions { id, index } => {
+            let l_hidden = tr("Hidden app");
             let name = v
                 .ctx
                 .sys
                 .hidden_apps
                 .iter()
                 .find(|app| app.entry.id == *id)
-                .map_or("Hidden app", |app| app.entry.name.as_str());
+                .map_or(l_hidden.as_str(), |app| app.entry.name.as_str());
             let panel = widgets::modal(c, 480.0, 330.0);
             let (x, y) = c.to_design(panel.min);
             c.hit(panel, Target::Item(usize::MAX));
             let top = modal_header(c, x, y, Some("lock"), name, 480.0);
+            let l_open = tr("Open");
+            let l_unhide = tr("Unhide");
+            let l_back = tr("Back");
             let rows = [
-                ListRow::simple("Open"),
-                ListRow::simple("Unhide"),
-                ListRow::simple("Back"),
+                ListRow::simple(&l_open),
+                ListRow::simple(&l_unhide),
+                ListRow::simple(&l_back),
             ];
             modal_list(
                 c,
@@ -4324,5 +4454,24 @@ fn draw_hidden(c: &C, v: &ShellView, overlay: &Overlay) {
             );
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_row_names_are_verbatim_even_when_they_match_a_catalog_key() {
+        for id in [
+            RowId::WifiNet(0),
+            RowId::Vpn(0),
+            RowId::BtDevice(0),
+            RowId::KdeDevice(0),
+            RowId::Controller(0),
+            RowId::App(0),
+        ] {
+            assert_eq!(settings_row_title(id, "settings.title"), "settings.title");
+        }
     }
 }

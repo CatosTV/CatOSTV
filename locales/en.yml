@@ -1,0 +1,25 @@
+# UI text, English (fallback and source of truth).
+# Shared vocabulary — keep zh-CN.yml consistent with this glossary.
+common:
+  back: "Back"
+  ok: "OK"
+  cancel: "Cancel"
+  save: "Save"
+  on: "On"
+  off: "Off"
+  language: "Language"
+settings:
+  title: "Settings"
+  categories:
+    network: "Network"
+    bluetooth: "Bluetooth"
+    display: "Display"
+    audio: "Audio"
+    customization: "Customization"
+    controllers: "Controllers"
+    apps: "Apps"
+    storage: "Storage"
+    android: "Android"
+    remote: "Remote"
+    about: "About"
+    debug: "Debug"

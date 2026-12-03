@@ -144,6 +144,7 @@ wtype
 inter-font
 reflector
 noto-fonts
+noto-fonts-cjk
 noto-fonts-emoji
 adwaita-cursors
 plymouth

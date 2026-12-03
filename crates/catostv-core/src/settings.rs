@@ -283,6 +283,7 @@ pub enum RowId {
     AudioOutput,
     HdmiAudio,
     Accent,
+    Language,
     Theme,
     ClockFormat,
     Screensaver,
@@ -452,7 +453,7 @@ pub fn wifi_rows(
         } else if n.secure {
             "Secured"
         } else {
-            "Open"
+            "Open network"
         };
         let signal = match n.signal {
             70.. => "Strong",
@@ -697,6 +698,13 @@ pub fn rows_for(cat: Category, ctx: &ShellContext, apps_filter: &str) -> Vec<Row
                 "Accent colour",
                 "",
                 prefs::accent_label(&ctx.prefs.accent),
+                RowKind::Choice,
+            ),
+            row(
+                RowId::Language,
+                "Language",
+                "",
+                prefs::language_label(&ctx.prefs.lang),
                 RowKind::Choice,
             ),
             row(
