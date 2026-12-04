@@ -39,6 +39,7 @@ struct InstallerApp {
     mapper: InputMapper,
     pointer: Pointer,
     hits: Vec<(Rect, Target)>,
+    hits_step: Step,
     hover: Option<Target>,
     jobs: Jobs<Msg>,
     last_net_refresh: Option<Instant>,
@@ -48,6 +49,7 @@ struct InstallerApp {
 
 impl InstallerApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::set_theme(catostv_core::prefs::Theme::Flat);
         theme::setup(&cc.egui_ctx);
         Self {
             flow: Installer {
@@ -65,6 +67,7 @@ impl InstallerApp {
             mapper: InputMapper::new(),
             pointer: Pointer::new(),
             hits: Vec::new(),
+            hits_step: Step::Welcome,
             hover: None,
             jobs: Jobs::new(&cc.egui_ctx),
             last_net_refresh: None,
@@ -258,6 +261,11 @@ impl eframe::App for InstallerApp {
         }
         // Mouse: hover focuses, click = OK, right click = Back.
         let p = self.pointer.collect(&ctx);
+        // Item indices have different meanings on each page. A remote action
+        // or worker result can change pages before this frame's pointer events.
+        if self.hits_step != self.flow.step {
+            self.hits.clear();
+        }
         if let Some(pos) = p.moved_to {
             let t = view::hit_test(&self.hits, pos);
             if t != self.hover {
@@ -280,16 +288,17 @@ impl eframe::App for InstallerApp {
         }
         let scanning = matches!(self.flow.disks, catostv_core::installer::Scan::Busy)
             || matches!(self.flow.wifi, catostv_core::installer::Scan::Busy);
-        if self.mapper.needs_tick()
-            || matches!(self.flow.step, Step::Installing | Step::Welcome)
-            || scanning
-        {
+        if self.mapper.needs_tick() || scanning {
             ctx.request_repaint();
         }
 
         let c = Canvas::new(ui, 0);
         view::draw(&c, &self.flow, keys::now(&ctx));
+        if self.hits_step != self.flow.step {
+            self.hover = None;
+        }
         self.hits = c.take_hits();
+        self.hits_step = self.flow.step;
     }
 }
 
