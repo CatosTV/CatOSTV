@@ -8,6 +8,7 @@ pub mod canvas;
 pub mod catfyn;
 pub mod config;
 pub mod hidden_pin;
+pub mod i18n;
 pub mod icons;
 pub mod images;
 pub mod jobs;
@@ -21,6 +22,10 @@ pub mod weather_icons;
 pub mod widgets;
 
 pub use catostv_core as core;
+
+// Registers the locale catalogues; the `t!` macro (see `src/i18n.rs`)
+// expands through helpers injected here, at the crate root.
+rust_i18n::i18n!("locales", fallback = "en");
 
 /// Renderer selected by `CATOSTV_RENDERER` (`glow` or `wgpu`, default wgpu).
 /// Returns `(renderer, explicitly_chosen)`.

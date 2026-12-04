@@ -296,16 +296,18 @@ fn header(
         theme::text(),
         Weight::Semibold,
     );
-    let labels: Vec<&str> = std::iter::once("Home")
+    let home = crate::i18n::tr("Home");
+    let account = crate::i18n::tr("Account");
+    let labels: Vec<&str> = std::iter::once(home.as_str())
         .chain(libs.iter().map(|l| l.name.as_str()))
         .collect();
     // The right side first (account button, and the Jellyfin | Plex
     // switch left of it), so the tabs can keep clear of it: they sit in the
     // middle of the screen when there is room, else move left.
     let acct = accounts.active();
-    let name = acct.map_or("Account", |a| {
+    let name = acct.map_or(account.as_str(), |a| {
         if a.user_name.is_empty() {
-            "Account"
+            account.as_str()
         } else {
             a.user_name.as_str()
         }
@@ -465,13 +467,13 @@ fn hero_text_with(c: &C, it: &Item, x: f32, y: f32, w: f32, now_k: f32, action_c
         return;
     }
     // What OK does: an accent chip, with the progress line beside it.
-    let action = match (it.progress(), it.kind()) {
+    let action = crate::i18n::tr(match (it.progress(), it.kind()) {
         _ if it.kind_raw == catostv_core::cattube::VIDEO => "Play",
         (Some(_), _) => "Resume",
         (None, Kind::Series | Kind::Library | Kind::Season | Kind::Other) => "Open",
         _ => "Play",
-    };
-    let aw = c.text_width(action, 14.0, Weight::Semibold) + 50.0;
+    });
+    let aw = c.text_width(&action, 14.0, Weight::Semibold) + 50.0;
     let ay = y + 172.0;
     let chip = c.r(x, ay, aw, 34.0);
     c.fill(chip, 17.0, theme::rgba(theme::accent_rgb(), a(235.0)));
@@ -483,7 +485,7 @@ fn hero_text_with(c: &C, it: &Item, x: f32, y: f32, w: f32, now_k: f32, action_c
         x + 32.0,
         ay + 17.0,
         Align2::LEFT_CENTER,
-        action,
+        &action,
         14.0,
         on,
         Weight::Semibold,
@@ -496,7 +498,7 @@ fn hero_text_with(c: &C, it: &Item, x: f32, y: f32, w: f32, now_k: f32, action_c
                 x + aw + 230.0,
                 ay + 17.0,
                 Align2::LEFT_CENTER,
-                &format!("{left} min left"),
+                &crate::i18n::tr("%1 min left").replace("%1", &left.to_string()),
                 13.0,
                 theme::rgba(theme::INK, a(150.0)),
                 Weight::Medium,
@@ -566,8 +568,14 @@ pub fn draw(c: &C, f: &Fin, accounts: &Accounts, prefs: &UiPrefs, pics: &FinPics
             ..
         }) => {
             let (title, ph) = match step {
-                SignInStep::User => (format!("Sign in to {}", s.name), "User name"),
-                SignInStep::Password => (format!("Sign in to {}", s.name), "Password"),
+                SignInStep::User => (
+                    crate::i18n::tr("Sign in to %1").replace("%1", &s.name),
+                    "User name",
+                ),
+                SignInStep::Password => (
+                    crate::i18n::tr("Sign in to %1").replace("%1", &s.name),
+                    "Password",
+                ),
             };
             draw_entry(c, f, &title, ph, osk, *busy, now)
         }
@@ -602,11 +610,12 @@ pub fn draw(c: &C, f: &Fin, accounts: &Accounts, prefs: &UiPrefs, pics: &FinPics
 /// A load that failed: what went wrong, and how to try again.
 fn failed(c: &C, e: &str) {
     icons::draw(c, "refresh", 640.0, 320.0, 30.0, theme::text3());
+    let e = crate::i18n::tr(e);
     c.text(
         640.0,
         370.0,
         Align2::CENTER_CENTER,
-        e,
+        &e,
         20.0,
         theme::text2(),
         Weight::Medium,
@@ -615,7 +624,7 @@ fn failed(c: &C, e: &str) {
         640.0,
         404.0,
         Align2::CENTER_CENTER,
-        "Press OK to try again",
+        &crate::i18n::tr("Press OK to try again"),
         16.0,
         theme::text3(),
         Weight::Regular,
@@ -644,7 +653,7 @@ fn draw_browse(c: &C, f: &Fin, accounts: &Accounts, pics: &FinPics, server: &str
             640.0,
             360.0,
             Align2::CENTER_CENTER,
-            "This account has nothing to watch yet",
+            &crate::i18n::tr("This account has nothing to watch yet"),
             20.0,
             theme::text2(),
             Weight::Medium,
@@ -682,11 +691,12 @@ fn draw_browse(c: &C, f: &Fin, accounts: &Accounts, pics: &FinPics, server: &str
         let rise = 1.0 - (1.0 - list.appear(("fin-row-in", ri), 0.35 + 0.1 * ri as f32)).powi(3);
         let y = y + 24.0 * (1.0 - rise);
         let tr = list.anim(("fin-row-t", ri), if row_focus { 1.0 } else { 0.0 });
+        let row_title = crate::i18n::tr(&r.title);
         list.text(
             64.0,
             y,
             Align2::LEFT_TOP,
-            &r.title,
+            &row_title,
             17.0 + 1.5 * tr,
             Color32::from_rgba_unmultiplied(
                 theme::INK.0,
@@ -812,7 +822,7 @@ fn draw_connect(
         640.0,
         192.0,
         Align2::CENTER_CENTER,
-        "Add a server",
+        &crate::i18n::tr("Add a server"),
         26.0,
         theme::text(),
         Weight::Semibold,
@@ -829,13 +839,13 @@ fn draw_connect(
                 .iter()
                 .map(|s| (s.name.clone(), s.address.clone(), "tv"))
                 .collect();
-            v.push(("Enter address".into(), String::new(), "plus"));
+            v.push((crate::i18n::tr("Enter address"), String::new(), "plus"));
             v
         }
         Backend::Plex => {
             let mut v = vec![(
-                "Sign in with Plex".into(),
-                format!("With a code at {}", catostv_core::plex::LINK_PAGE),
+                crate::i18n::tr("Sign in with Plex"),
+                crate::i18n::tr("With a code at %1").replace("%1", catostv_core::plex::LINK_PAGE),
                 "lock",
             )];
             v.extend(
@@ -845,8 +855,8 @@ fn draw_connect(
                     .map(|s| (s.name.clone(), s.address.clone(), "tv")),
             );
             v.push((
-                "Enter address".into(),
-                "A Plex server you can use without signing in".into(),
+                crate::i18n::tr("Enter address"),
+                crate::i18n::tr("A Plex server you can use without signing in"),
                 "plus",
             ));
             v
@@ -854,11 +864,11 @@ fn draw_connect(
     };
     let mut y = 298.0;
     if matches!(servers, Scan::Busy) {
-        let msg = match backend {
+        let msg = crate::i18n::tr(match backend {
             Backend::Jellyfin => "Looking for servers…",
             Backend::Plex => "Looking for Plex servers on this network…",
-        };
-        widgets::busy_line(c, 340.0, y + 6.0, msg, true, now);
+        });
+        widgets::busy_line(c, 340.0, y + 6.0, &msg, true, now);
         y += 44.0;
     }
     for (k, (name, sub, icon)) in rows.iter().enumerate().take(4) {
@@ -897,7 +907,7 @@ fn draw_plex_link(c: &C, f: &Fin, code: &Scan<String>, now: f64) {
         640.0,
         150.0,
         Align2::CENTER_CENTER,
-        "Sign in with Plex",
+        &crate::i18n::tr("Sign in with Plex"),
         28.0,
         theme::text(),
         Weight::Semibold,
@@ -906,7 +916,7 @@ fn draw_plex_link(c: &C, f: &Fin, code: &Scan<String>, now: f64) {
         640.0,
         200.0,
         Align2::CENTER_CENTER,
-        "On your phone or computer, go to",
+        &crate::i18n::tr("On your phone or computer, go to"),
         18.0,
         theme::text2(),
         Weight::Regular,
@@ -924,7 +934,7 @@ fn draw_plex_link(c: &C, f: &Fin, code: &Scan<String>, now: f64) {
         640.0,
         276.0,
         Align2::CENTER_CENTER,
-        "and enter this code",
+        &crate::i18n::tr("and enter this code"),
         18.0,
         theme::text2(),
         Weight::Regular,
@@ -954,17 +964,18 @@ fn draw_plex_link(c: &C, f: &Fin, code: &Scan<String>, now: f64) {
                     Weight::Semibold,
                 );
             }
-            let msg = "Waiting for you to enter it…";
-            let w = c.text_width(msg, 16.0, Weight::Medium) + 30.0;
-            widgets::busy_line(c, 640.0 - w / 2.0, 468.0, msg, true, now);
+            let msg = crate::i18n::tr("Waiting for you to enter it…");
+            let w = c.text_width(&msg, 16.0, Weight::Medium) + 30.0;
+            widgets::busy_line(c, 640.0 - w / 2.0, 468.0, &msg, true, now);
         }
         Scan::Failed(e) => {
             icons::draw(c, "refresh", 640.0, 380.0, 30.0, theme::text3());
+            let e = crate::i18n::tr(e);
             c.text(
                 640.0,
                 430.0,
                 Align2::CENTER_CENTER,
-                e,
+                &e,
                 19.0,
                 theme::text2(),
                 Weight::Medium,
@@ -973,19 +984,22 @@ fn draw_plex_link(c: &C, f: &Fin, code: &Scan<String>, now: f64) {
                 640.0,
                 462.0,
                 Align2::CENTER_CENTER,
-                "Press OK for a new code",
+                &crate::i18n::tr("Press OK for a new code"),
                 16.0,
                 theme::text3(),
                 Weight::Regular,
             );
         }
-        _ => widgets::busy_line(c, 540.0, 370.0, "Getting a code…", true, now),
+        _ => {
+            let msg = crate::i18n::tr("Getting a code…");
+            widgets::busy_line(c, 540.0, 370.0, &msg, true, now)
+        }
     }
     c.text(
         640.0,
         560.0,
         Align2::CENTER_CENTER,
-        "Back to cancel",
+        &crate::i18n::tr("Back to cancel"),
         15.0,
         theme::text3(),
         Weight::Regular,
@@ -1009,7 +1023,7 @@ fn draw_plex_servers(
         640.0,
         150.0,
         Align2::CENTER_CENTER,
-        "Choose a server",
+        &crate::i18n::tr("Choose a server"),
         26.0,
         theme::text(),
         Weight::Semibold,
@@ -1018,7 +1032,7 @@ fn draw_plex_servers(
         640.0,
         186.0,
         Align2::CENTER_CENTER,
-        &format!("Signed in to Plex as {user}"),
+        &crate::i18n::tr("Signed in to Plex as %1").replace("%1", user),
         16.0,
         theme::text2(),
         Weight::Regular,
@@ -1032,11 +1046,11 @@ fn draw_plex_servers(
             rect,
             &ListRow {
                 title: &s.name,
-                subtitle: if s.owned {
+                subtitle: &crate::i18n::tr(if s.owned {
                     "Your server"
                 } else {
                     "Shared with you"
-                },
+                }),
                 value: "",
                 kind: Some(RowKind::Action),
                 icon: Some("tv"),
@@ -1048,26 +1062,23 @@ fn draw_plex_servers(
         y += 72.0;
     }
     if busy {
-        let name = list.get(index).map_or("the server", |s| s.name.as_str());
-        widgets::busy_line(
-            c,
-            340.0,
-            576.0,
-            &format!("Connecting to {name}…"),
-            true,
-            now,
-        );
+        let line = match list.get(index) {
+            Some(s) => crate::i18n::tr("Connecting to %1…").replace("%1", &s.name),
+            None => crate::i18n::tr("Connecting to the server…"),
+        };
+        widgets::busy_line(c, 340.0, 576.0, &line, true, now);
     }
     error_line(c, f, 600.0);
 }
 
 fn error_line(c: &C, f: &Fin, y: f32) {
     if let Some(e) = &f.error {
+        let e = crate::i18n::tr(e);
         c.text(
             640.0,
             y,
             Align2::CENTER_CENTER,
-            e,
+            &e,
             17.0,
             theme::rgb(theme::DANGER),
             Weight::Medium,
@@ -1086,11 +1097,13 @@ fn draw_entry(
 ) {
     let panel = c.r(240.0, 70.0, 800.0, 590.0);
     c.glass(panel, 32.0);
+    let title = crate::i18n::tr(title);
+    let placeholder = crate::i18n::tr(placeholder);
     c.text(
         640.0,
         118.0,
         Align2::CENTER_CENTER,
-        &c.fit(title, 700.0, 24.0, Weight::Semibold),
+        &c.fit(&title, 700.0, 24.0, Weight::Semibold),
         24.0,
         theme::text(),
         Weight::Semibold,
@@ -1101,13 +1114,14 @@ fn draw_entry(
         280.0,
         160.0,
         720.0,
-        placeholder,
+        &placeholder,
         !busy,
         "fin-osk",
         &|_, _| Target::Outside,
     );
     if busy {
-        widgets::busy_line(c, 280.0, 620.0, "Signing in…", true, now);
+        let msg = crate::i18n::tr("Signing in…");
+        widgets::busy_line(c, 280.0, 620.0, &msg, true, now);
     } else {
         error_line(c, f, 628.0);
     }
@@ -1174,7 +1188,7 @@ fn draw_library(
                 640.0,
                 360.0,
                 Align2::CENTER_CENTER,
-                "Nothing here yet",
+                &crate::i18n::tr("Nothing here yet"),
                 20.0,
                 theme::text2(),
                 Weight::Medium,
@@ -1264,7 +1278,7 @@ fn draw_series(
     let mut x = 64.0;
     for (k, s) in seasons.items().iter().enumerate() {
         let label = if s.name.is_empty() {
-            format!("Season {}", k + 1)
+            crate::i18n::tr("Season %1").replace("%1", &(k + 1).to_string())
         } else {
             s.name.clone()
         };
@@ -1400,7 +1414,10 @@ fn draw_details(c: &C, pics: &FinPics, server: &str, item: &Item, index: usize) 
     }
     brand(c, k);
     hero_text_with(c, item, 64.0, 120.0, 680.0, k, false);
-    let acts = fin::detail_actions(item);
+    let acts: Vec<String> = fin::detail_actions(item)
+        .iter()
+        .map(|l| crate::i18n::tr(l))
+        .collect();
     let mut x = 64.0;
     for (i, label) in acts.iter().enumerate() {
         let w = c.text_width(label, 17.0, Weight::Semibold) + 64.0;
@@ -1455,12 +1472,12 @@ fn draw_settings(
 ) {
     let k = 1.0 - (1.0 - c.appear("fin-settings-in", 0.35)).powi(3);
     brand(c, k);
-    widgets::title(c, 64.0, 100.0, "Settings", 30.0);
+    widgets::title(c, 64.0, 100.0, &crate::i18n::tr("Settings"), 30.0);
     let accs = accounts.list.len();
     let (x, w, h, step) = (64.0, 760.0, 62.0, 72.0);
     let section = |y: f32, label: &str| widgets::section(c, x, y, label);
     let mut y = 166.0;
-    section(y, "Accounts");
+    section(y, &crate::i18n::tr("Accounts"));
     y += 28.0;
     let item = |y: f32, i: usize, row: &ListRow| {
         let t = focus_t(c, ("fin-set", i), menu.is_none() && index == i);
@@ -1468,11 +1485,15 @@ fn draw_settings(
         widgets::list_row(c, rect, row, t);
         c.hit(rect, Target::Fin(0, i));
     };
+    let account = crate::i18n::tr("Account");
+    let in_use_inc = crate::i18n::tr("In use · Incognito");
+    let in_use = crate::i18n::tr("In use");
+    let incognito = crate::i18n::tr("Incognito");
     for (i, a) in accounts.list.iter().enumerate() {
         let title = if a.user_name.is_empty() {
-            "Account".to_string()
+            account.as_str()
         } else {
-            a.user_name.clone()
+            a.user_name.as_str()
         };
         let sub = if a.server_name.is_empty() {
             a.server.clone()
@@ -1480,16 +1501,16 @@ fn draw_settings(
             a.server_name.clone()
         };
         let value = match (i == accounts.active, a.incognito) {
-            (true, true) => "In use · Incognito",
-            (true, false) => "In use",
-            (false, true) => "Incognito",
+            (true, true) => in_use_inc.as_str(),
+            (true, false) => in_use.as_str(),
+            (false, true) => incognito.as_str(),
             (false, false) => "",
         };
         item(
             y,
             i,
             &ListRow {
-                title: &title,
+                title,
                 subtitle: &sub,
                 value,
                 kind: Some(RowKind::Action),
@@ -1499,11 +1520,12 @@ fn draw_settings(
         );
         y += step;
     }
+    let add = crate::i18n::tr("Add account");
     item(
         y,
         accs + fin::SETTINGS_ADD,
         &ListRow {
-            title: "Add account",
+            title: &add,
             subtitle: "",
             value: "",
             kind: Some(RowKind::Action),
@@ -1512,15 +1534,23 @@ fn draw_settings(
         },
     );
     y += step + 18.0;
-    section(y, "Playback");
+    section(y, &crate::i18n::tr("Playback"));
     y += 28.0;
+    let autoplay_t = crate::i18n::tr("Play next episode automatically");
+    let autoplay_s = crate::i18n::tr("When the end credits start");
+    let on = crate::i18n::tr("On");
+    let off = crate::i18n::tr("Off");
     item(
         y,
         accs + fin::SETTINGS_AUTOPLAY,
         &ListRow {
-            title: "Play next episode automatically",
-            subtitle: "When the end credits start",
-            value: if prefs.fin_autoplay { "On" } else { "Off" },
+            title: &autoplay_t,
+            subtitle: &autoplay_s,
+            value: if prefs.fin_autoplay {
+                on.as_str()
+            } else {
+                off.as_str()
+            },
             kind: Some(RowKind::Toggle(Some(prefs.fin_autoplay))),
             icon: Some("play"),
             disabled: false,
@@ -1528,12 +1558,14 @@ fn draw_settings(
     );
     y += step;
     let secs = format!("{} s", prefs.fin_countdown);
+    let cd_t = crate::i18n::tr("Countdown");
+    let cd_s = crate::i18n::tr("Before the next episode starts");
     item(
         y,
         accs + fin::SETTINGS_COUNTDOWN,
         &ListRow {
-            title: "Countdown",
-            subtitle: "Before the next episode starts",
+            title: &cd_t,
+            subtitle: &cd_s,
             value: &secs,
             kind: Some(RowKind::Choice),
             icon: Some("refresh"),
@@ -1578,7 +1610,11 @@ fn draw_settings(
             Weight::Semibold,
         );
         let incognito = accounts.list.get(i).is_some_and(|a| a.incognito);
-        for (k, label) in fin::ACCOUNT_OPTIONS.iter().enumerate() {
+        let labels: Vec<String> = fin::ACCOUNT_OPTIONS
+            .iter()
+            .map(|l| crate::i18n::tr(l))
+            .collect();
+        for (k, label) in labels.iter().enumerate() {
             let t = focus_t(c, ("fin-accm", k), k == opt);
             let rect = c.r(mx + 32.0, my + 84.0 + k as f32 * 64.0, 416.0, 54.0);
             widgets::list_row(
@@ -1634,7 +1670,8 @@ pub fn home_rows(
             continue;
         }
         let wide = is_wide_row(r);
-        widgets::section(&list, 64.0, ry, &r.title);
+        let row_title = crate::i18n::tr(&r.title);
+        widgets::section(&list, 64.0, ry, &row_title);
         let (w, h, gap) = if wide {
             (240.0, 135.0, 26.0)
         } else {

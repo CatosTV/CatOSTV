@@ -297,6 +297,41 @@ const SINGLE: &[(&str, Weight)] = &[
     ),
 ];
 
+/// CJK fallback. Neither Inter nor Noto Sans (the faces above) carry Han
+/// glyphs, so Chinese text renders as tofu without a CJK face. Arch ships
+/// the collections as `noto-fonts-cjk`. Appended to the *end* of every
+/// family chain, so it is only consulted for codepoints the Latin faces
+/// miss.
+const CJK_TTC: &[&str] = &[
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+];
+
+fn load_cjk() -> Option<FontData> {
+    for path in CJK_TTC {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        // Prefer the Simplified Chinese face; any CJK face in the
+        // collection still covers the common Han blocks.
+        let Some(index) = catostv_core::fonts::find_face(&bytes, "Noto Sans CJK SC", "Regular")
+            .or_else(|| catostv_core::fonts::find_face(&bytes, "Noto Sans CJK JP", "Regular"))
+            // Worst case: unknown naming, take the first face of the file.
+            .or_else(|| {
+                catostv_core::fonts::face_offsets(&bytes)
+                    .first()
+                    .map(|_| 0u32)
+            })
+        else {
+            continue;
+        };
+        let mut fd = FontData::from_owned(bytes);
+        fd.index = index;
+        return Some(fd);
+    }
+    None
+}
+
 fn load_face(w: Weight) -> Option<FontData> {
     if let Ok(bytes) = std::fs::read(INTER_TTC) {
         let style = match w {
@@ -351,6 +386,23 @@ pub fn setup(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+    // CJK last in every chain: consulted only for glyphs the Latin
+    // faces above don't carry (Han, kana, hangul).
+    if let Some(fd) = load_cjk() {
+        fonts
+            .font_data
+            .insert("catostv-cjk".to_string(), Arc::new(fd));
+        for fam in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            FontFamily::Name(MEDIUM.into()),
+            FontFamily::Name(SEMIBOLD.into()),
+        ] {
+            if let Some(list) = fonts.families.get_mut(&fam) {
+                list.push("catostv-cjk".to_string());
+            }
+        }
+    }
     ctx.set_fonts(fonts);
 
     let mut visuals = egui::Visuals::dark();

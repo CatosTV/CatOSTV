@@ -1,0 +1,32 @@
+# 界面文案·简体中文。source-as-key 表：key 是界面英文原文整句，
+# 未收录的串自动回退英文（渐进补表无害）。动态串用 %1..%9 占位。
+"Theme": "主题"
+"On": "开"
+"Off": "关"
+# 术语表（全项目统一，勿造新译法）：
+# Settings=设置, Customization=个性化, remote(红外遥控)=遥控器,
+# remote control(手机遥控)=手机遥控器, controller=手柄, storage=存储,
+# subtitle=字幕, screensaver=屏保, accent=主题色, pairing=配对
+common:
+  back: "返回"
+  ok: "好"
+  cancel: "取消"
+  save: "保存"
+  on: "开"
+  off: "关"
+  language: "语言"
+settings:
+  title: "设置"
+  categories:
+    network: "网络"
+    bluetooth: "蓝牙"
+    display: "显示"
+    audio: "声音"
+    customization: "个性化"
+    controllers: "手柄"
+    apps: "应用"
+    storage: "存储"
+    android: "安卓"
+    remote: "遥控器"
+    about: "关于"
+    debug: "调试"

@@ -126,6 +126,7 @@ pub const BASE_PACKAGES: &[&str] = &[
     // Fonts and cursor
     "inter-font",
     "noto-fonts",
+    "noto-fonts-cjk",
     "noto-fonts-emoji",
     "adwaita-cursors",
     // HDMI-CEC remote (cec-client)
