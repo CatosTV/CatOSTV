@@ -79,7 +79,14 @@ pub const BASE_PACKAGES: &[&str] = &[
     // System
     "base",
     "linux",
+    "linux-headers",
     "linux-firmware",
+    "ntfs-3g",
+    "ntfsprogs",
+    "nano",
+    "wget",
+    "tar",
+    "unzip",
     "mkinitcpio",
     // In-memory compressed swap (zram)
     "zram-generator",

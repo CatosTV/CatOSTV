@@ -116,11 +116,19 @@ OSREL
 # Live-environment packages. Names verified on archlinux.org.
 # One wrong name aborts mkarchiso.
 cat >> "$PROFILE/packages.x86_64" <<'PKGS'
+curl
 greetd
 greetd-agreety
 labwc
 xorg-xwayland
 mesa
+nano
+git
+wget
+ntfs-3g
+ntfsprogs
+tar
+unzip
 vulkan-intel
 vulkan-radeon
 intel-media-driver
