@@ -511,13 +511,29 @@ fn draw_disks(c: &C, f: &Installer, now: f64) {
 }
 
 fn draw_timezone(c: &C, f: &Installer) {
-    title(c, &crate::i18n::tr("Your time zone"), "");
-    let labels: Vec<String> = timezone::COMMON
+    let previous = timezone::adjacent_region(f.tz_index, false);
+    let next = timezone::adjacent_region(f.tz_index, true);
+    let hint = if previous.is_some() || next.is_some() {
+        crate::i18n::tr("Use Left and Right to jump between regions.")
+    } else {
+        "".into()
+    };
+    title(c, &crate::i18n::tr("Your time zone"), &hint);
+    for (index, label, x) in [
+        (previous, "Previous region", 728.0),
+        (next, "Next region", 908.0),
+    ] {
+        if let Some(index) = index {
+            let rect = c.r(x, 60.0, 176.0, 48.0);
+            button(c, rect, &crate::i18n::tr(label), ButtonStyle::Text, 0.0);
+            c.hit(rect, Target::TimezoneRegion(index));
+        }
+    }
+    let rows: Vec<_> = timezone::choices()
         .iter()
-        .map(|z| z.replace('_', " "))
+        .map(|zone| ListRow::simple(&zone.label))
         .collect();
-    let rows: Vec<ListRow> = labels.iter().map(|l| ListRow::simple(l)).collect();
-    list_rows(c, "tz", X0, 140.0, MAIN_W, &rows, f.tz_index, 9, 52.0);
+    list_rows(c, "tz", X0, 152.0, MAIN_W, &rows, f.tz_index, 9, 52.0);
 }
 
 fn draw_confirm(c: &C, f: &Installer) {

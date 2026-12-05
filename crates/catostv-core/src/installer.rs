@@ -111,6 +111,7 @@ pub enum Target {
     Item(usize),
     /// A key of the Wi-Fi password keyboard.
     Key(usize, usize),
+    TimezoneRegion(usize),
     Back,
 }
 
@@ -223,7 +224,8 @@ impl Installer {
     }
 
     pub fn timezone(&self) -> &'static str {
-        timezone::COMMON[self.tz_index.min(timezone::COMMON.len() - 1)]
+        let zones = timezone::choices();
+        &zones[self.tz_index.min(zones.len() - 1)].name
     }
 
     pub fn selected_disk(&self) -> Option<&DiskCandidate> {
@@ -292,10 +294,17 @@ impl Installer {
             }
             Step::Disk => self.handle_disk(action),
             Step::Timezone => {
-                let n = timezone::COMMON.len();
+                let n = timezone::choices().len();
                 match action {
                     Action::Up => self.tz_index = self.tz_index.saturating_sub(1),
                     Action::Down => self.tz_index = (self.tz_index + 1).min(n - 1),
+                    Action::Left | Action::Right => {
+                        if let Some(index) =
+                            timezone::adjacent_region(self.tz_index, action == Action::Right)
+                        {
+                            self.tz_index = index;
+                        }
+                    }
                     Action::Ok => {
                         self.goto(Step::Confirm);
                         self.confirm_index = 0;
@@ -487,6 +496,12 @@ impl Installer {
     /// the same as focusing it and pressing OK; nothing else is possible
     /// with the mouse that the remote cannot do.
     pub fn pointer(&mut self, target: Target, click: bool) -> Vec<Effect> {
+        if let Target::TimezoneRegion(index) = target {
+            if click && self.step == Step::Timezone && index < timezone::choices().len() {
+                self.tz_index = index;
+            }
+            return vec![];
+        }
         if target == Target::Back {
             return if click { self.back() } else { vec![] };
         }
@@ -522,7 +537,7 @@ impl Installer {
                 self.disk_index = i;
                 true
             }
-            (Step::Timezone, Target::Item(i)) if i < timezone::COMMON.len() => {
+            (Step::Timezone, Target::Item(i)) if i < timezone::choices().len() => {
                 self.tz_index = i;
                 true
             }
