@@ -9,6 +9,7 @@ pub const COMMON: &[&str] = &[
     "Europe/Lisbon",
     "Europe/Paris",
     "Europe/Berlin",
+    "Europe/Vienna",
     "Europe/Madrid",
     "Europe/Rome",
     "Europe/Amsterdam",
