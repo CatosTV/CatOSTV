@@ -186,6 +186,17 @@
 "Unpair": "取消配对"
 "Pair with %1?": "与 %1 配对？"
 
+# ------- 按键映射
+"Press a spare remote button": "请按遥控器上的空闲按键"
+"This button can't be mapped": "此按键无法映射"
+"Try Help, Info, or a color button.": "试试帮助键、信息键或彩色键。"
+"Try Help, Info, or a color button. Back cancels.": "试试帮助键、信息键或彩色键。按返回键取消。"
+"%1 is set to %2": "%1 已设为%2"
+"Press it once more to change it": "再按一次即可更改"
+"Press it %1 more times to change it": "再按 %1 次即可更改"
+"No apps": "没有应用"
+"Key": "按键"
+
 # ------- 显示确认
 "Resolution": "分辨率"
 "Current": "当前"

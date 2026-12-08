@@ -152,6 +152,8 @@
       </action>
       <action name="GoToDesktop" to="1" /></keybind>
     <keybind key="W-2"><action name="GoToDesktop" to="2" /></keybind>
+    <!-- CatosTV Key Mapper -->
+    <!-- End CatosTV Key Mapper -->
   </keyboard>
 
   <!-- Defining any mousebind disables labwc's defaults, which include the

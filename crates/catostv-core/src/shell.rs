@@ -35,6 +35,7 @@ use crate::flatpak;
 use crate::input::Action;
 use crate::installer::Scan;
 use crate::ipc::ShellCommand;
+use crate::key_mapper;
 use crate::net::WifiNetwork;
 use crate::osk::{Edge, Osk, OskEvent};
 use crate::power::PowerAction;
@@ -676,6 +677,103 @@ pub enum ConfirmItem {
 }
 pub const CONFIRM_ITEMS: [ConfirmItem; 2] = [ConfirmItem::Keep, ConfirmItem::Revert];
 
+// ------------------------------------------------------------ key mapper
+
+/// Seconds each "press a key" window stays open. The GUI runs the clock,
+/// like the display confirmation: `Effect::KeyCapture(true)` (re)starts
+/// it, `Effect::KeyCapture(false)` stops it, and when it runs out the GUI
+/// calls [`Shell::on_key_capture_timeout`].
+pub const KEY_CAPTURE_SECS: u64 = 20;
+
+/// Further presses of an already mapped key that confirm changing it.
+pub const KEY_REBIND_PRESSES: u8 = 3;
+
+/// Settings → Navigation & controllers → Key Mapper: one step at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyStep {
+    /// "Press a spare remote button" (capture on). `unsupported`: the last key
+    /// pressed can't be mapped.
+    Capture { unsupported: bool },
+    /// `code` is mapped already: `left` more presses of it open its
+    /// actions (capture on; other keys are ignored).
+    Confirm { code: u16, left: u8 },
+    /// What `code` does (capture off).
+    Actions { code: u16, index: usize },
+    /// Which app `code` opens: index into [`key_mapper_apps`].
+    Apps { code: u16, index: usize },
+}
+
+impl KeyStep {
+    /// Waiting for a key (the backend captures).
+    pub fn captures(&self) -> bool {
+        matches!(self, Self::Capture { .. } | Self::Confirm { .. })
+    }
+}
+
+/// The Key Mapper's action list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyChoice {
+    Quick,
+    Home,
+    Back,
+    App,
+    Remove,
+}
+
+impl KeyChoice {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Quick => "Quick Settings",
+            Self::Home => "Home",
+            Self::Back => "Back",
+            Self::App => "Open app",
+            Self::Remove => "Remove mapping",
+        }
+    }
+
+    pub fn of(action: &key_mapper::Action) -> Self {
+        match action {
+            key_mapper::Action::Quick => Self::Quick,
+            key_mapper::Action::Home => Self::Home,
+            key_mapper::Action::Back => Self::Back,
+            key_mapper::Action::App(_) => Self::App,
+        }
+    }
+}
+
+/// The actions offered for a key; a mapped key can also be cleared.
+pub fn key_choices(mapped: bool) -> Vec<KeyChoice> {
+    let mut v = vec![
+        KeyChoice::Quick,
+        KeyChoice::Home,
+        KeyChoice::Back,
+        KeyChoice::App,
+    ];
+    if mapped {
+        v.push(KeyChoice::Remove);
+    }
+    v
+}
+
+/// The apps a key can open: installed and visible (hidden apps stay
+/// behind their PIN).
+pub fn key_mapper_apps<'a>(ctx: &ShellContext<'a>) -> Vec<&'a settings::AppView> {
+    let prefs = ctx.prefs;
+    ctx.apps
+        .iter()
+        .filter(|a| a.installed && !prefs.hidden_apps.contains(&a.entry.id))
+        .collect()
+}
+
+/// The name of mapped app `id`, while it is visible (a hidden app's name
+/// never shows).
+pub fn key_app_name<'a>(id: &str, ctx: &ShellContext<'a>) -> Option<&'a str> {
+    key_mapper_apps(ctx)
+        .into_iter()
+        .find(|a| a.entry.id == id)
+        .map(|a| a.entry.name.as_str())
+}
+
 // -------------------------------------------------------------- overlays
 
 #[derive(Debug, Clone)]
@@ -774,6 +872,9 @@ pub enum Overlay {
     PadCapture {
         action: crate::gamepad::PadOut,
     },
+    /// Settings → Navigation & controllers → Key Mapper (see [`KeyStep`]); the
+    /// backend captures remote keys while its step [`KeyStep::captures`].
+    KeyMapper(KeyStep),
     /// Google Play certification instructions with the device id.
     Certify,
     /// "Which app store?" before the Android TV setup: two cards,
@@ -830,6 +931,10 @@ impl Overlay {
         match self {
             Overlay::HiddenPin(entry) => Some(&mut entry.index),
             Overlay::HiddenApps { index } | Overlay::HiddenAppOptions { index, .. } => Some(index),
+            Overlay::KeyMapper(KeyStep::Actions { index, .. } | KeyStep::Apps { index, .. }) => {
+                Some(index)
+            }
+            Overlay::KeyMapper(KeyStep::Capture { .. } | KeyStep::Confirm { .. }) => None,
             Overlay::Quick { index }
             | Overlay::AppOptions { index, .. }
             | Overlay::AppUpdateNotes { index, .. }
@@ -1078,6 +1183,12 @@ pub enum Effect {
     OpenFiles,
     /// inputd capture mode on/off (Controller navigation).
     PadCapture(bool),
+    /// Remote key capture on/off (Key Mapper). On (again) also starts a
+    /// new [`KEY_CAPTURE_SECS`] window; off stops it.
+    KeyCapture(bool),
+    /// Map remote key `code` to an action (`None`: remove its mapping).
+    /// The GUI applies and saves it; the reducer never changes prefs.
+    SaveKeyMapping(u16, Option<key_mapper::Action>),
     /// "gapps" or "vanilla" for the Android setup.
     SetAndroidVariant(String),
     /// Search the Jellyfin server for this (lower-cased) query.
@@ -1209,6 +1320,8 @@ pub struct Shell {
     /// APK picker: folders entered, each with the row it was opened from
     /// (Back returns there). Empty = the starting places.
     pub apk_stack: Vec<(String, usize)>,
+    /// Remote key capture as last told to the backend (Key Mapper).
+    key_capture: bool,
 }
 
 impl Default for Shell {
@@ -1307,6 +1420,7 @@ impl Shell {
             hdr_pending: false,
             apks: Scan::Idle,
             apk_stack: Vec::new(),
+            key_capture: false,
         }
     }
 
@@ -1473,6 +1587,12 @@ impl Shell {
             Overlay::HiddenPin(_) => crate::hidden_apps::Entry::KEYS.len(),
             Overlay::HiddenApps { .. } => ctx.sys.hidden_apps.len() + 2,
             Overlay::HiddenAppOptions { .. } => 3,
+            // Capture steps: one Cancel button.
+            Overlay::KeyMapper(KeyStep::Capture { .. } | KeyStep::Confirm { .. }) => 1,
+            Overlay::KeyMapper(KeyStep::Actions { code, .. }) => {
+                key_choices(ctx.prefs.key_map.contains_key(code)).len()
+            }
+            Overlay::KeyMapper(KeyStep::Apps { .. }) => key_mapper_apps(ctx).len().max(1),
             Overlay::AppUpdateNotes { app, .. } => ctx
                 .sys
                 .updates
@@ -1748,6 +1868,12 @@ impl Shell {
     // ------------------------------------------------------------------
 
     pub fn handle(&mut self, action: Action, ctx: &ShellContext) -> Vec<Effect> {
+        let mut effects = self.handle_action(action, ctx);
+        self.sync_key_capture(&mut effects);
+        effects
+    }
+
+    fn handle_action(&mut self, action: Action, ctx: &ShellContext) -> Vec<Effect> {
         self.clamp(ctx);
         if action != Action::Home
             && let Some(p) = self.volume.as_mut()
@@ -1857,6 +1983,97 @@ impl Shell {
         }
     }
 
+    /// The Key Mapper is open, at any step. Mapped keys must do nothing
+    /// meanwhile: the GUI checks this before running one.
+    pub fn key_mapper_open(&self) -> bool {
+        self.overlays
+            .iter()
+            .any(|o| matches!(o, Overlay::KeyMapper(_)))
+    }
+
+    /// The Key Mapper's step that wants keys is on top.
+    fn key_capture_wanted(&self) -> bool {
+        matches!(self.overlay(), Some(Overlay::KeyMapper(step)) if step.captures())
+    }
+
+    /// Start or stop remote key capture whenever a capture step comes to
+    /// the top or leaves it (Back, OK on Cancel, Home, a panel over it, a
+    /// key that moved on to the action list…).
+    fn sync_key_capture(&mut self, effects: &mut Vec<Effect>) {
+        let want = self.key_capture_wanted();
+        if want != self.key_capture {
+            self.key_capture = want;
+            effects.push(Effect::KeyCapture(want));
+        }
+    }
+
+    /// The backend captured remote key `code` while capture was on. It
+    /// forwards fresh presses only (no releases, no repeats), so each call
+    /// is one press. Back, the arrows and OK never come here: they stay
+    /// ordinary input ([`Shell::handle`]).
+    pub fn on_key_captured(&mut self, code: u16, ctx: &ShellContext) -> Vec<Effect> {
+        let mapped = ctx.prefs.key_map.get(&code);
+        let mut out = Vec::new();
+        let mut new_window = false;
+        if let Some(Overlay::KeyMapper(step)) = self.overlays.last_mut() {
+            match step {
+                KeyStep::Capture { unsupported } => {
+                    if key_mapper::key_name(code).is_none() {
+                        *unsupported = true;
+                    } else if mapped.is_some() {
+                        *step = KeyStep::Confirm {
+                            code,
+                            left: KEY_REBIND_PRESSES,
+                        };
+                        new_window = true;
+                    } else {
+                        *step = KeyStep::Actions { code, index: 0 };
+                    }
+                }
+                KeyStep::Confirm { code: c, left } if *c == code => {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        let index = mapped.map_or(0, |a| {
+                            key_choices(true)
+                                .iter()
+                                .position(|&k| k == KeyChoice::of(a))
+                                .unwrap_or(0)
+                        });
+                        *step = KeyStep::Actions { code, index };
+                    }
+                }
+                // Other keys while confirming, and anything once the lists
+                // show (capture is off there; a late press is dropped).
+                _ => {}
+            }
+        }
+        if new_window && self.key_capture {
+            // The confirmation gets its own window.
+            out.push(Effect::KeyCapture(true));
+        }
+        self.sync_key_capture(&mut out);
+        out
+    }
+
+    /// The capture window ran out ([`KEY_CAPTURE_SECS`]): close the Key
+    /// Mapper if it is still waiting for a key.
+    pub fn on_key_capture_timeout(&mut self) -> Vec<Effect> {
+        let mut out = Vec::new();
+        match self.overlay() {
+            Some(Overlay::KeyMapper(KeyStep::Capture { .. })) => {
+                self.overlays.pop();
+                out.push(Effect::Toast("No key pressed".into()));
+            }
+            Some(Overlay::KeyMapper(KeyStep::Confirm { .. })) => {
+                self.overlays.pop();
+                out.push(Effect::Toast("Mapping unchanged".into()));
+            }
+            _ => {}
+        }
+        self.sync_key_capture(&mut out);
+        out
+    }
+
     /// A phone asked to pair over KDE Connect: ask right away, wherever
     /// the user is, once per request.
     pub fn on_kde_requests(&mut self, ctx: &ShellContext) {
@@ -1881,6 +2098,12 @@ impl Shell {
     }
 
     pub fn handle_ipc(&mut self, cmd: ShellCommand) -> Vec<Effect> {
+        let mut effects = self.handle_command(cmd);
+        self.sync_key_capture(&mut effects);
+        effects
+    }
+
+    fn handle_command(&mut self, cmd: ShellCommand) -> Vec<Effect> {
         match cmd {
             ShellCommand::Home => self.go_home(),
             ShellCommand::Quick => self.open_quick(false),
@@ -1907,6 +2130,8 @@ impl Shell {
             // Handled by the GUI (it reads the captured code, it changes
             // the volume and shows the panel).
             ShellCommand::PadCaptured
+            | ShellCommand::KeyCaptured(_)
+            | ShellCommand::MappedKey(_)
             | ShellCommand::VolumeUp
             | ShellCommand::VolumeDown
             | ShellCommand::Mute
@@ -1995,7 +2220,9 @@ impl Shell {
                     return false;
                 }
                 match self.overlays.last_mut() {
+                    // One button: OK / Cancel.
                     Some(Overlay::KeyGuide) => true,
+                    Some(Overlay::KeyMapper(step)) if step.captures() => true,
                     Some(o) => match o.index_mut() {
                         Some(index) => {
                             *index = i;
@@ -2971,6 +3198,12 @@ impl Shell {
                 vec![Effect::PadCapture(true)]
             }
             RowId::PadBindReset => vec![Effect::ClearPadBindings],
+            // Straight to "Press a spare remote button"; `handle` turns capture on.
+            RowId::KeyMapper => {
+                self.overlays
+                    .push(Overlay::KeyMapper(KeyStep::Capture { unsupported: false }));
+                vec![]
+            }
             RowId::RestartShell => vec![Effect::RestartShell],
             RowId::Reboot => {
                 self.overlays.push(Overlay::Power { index: 1 });
@@ -3011,6 +3244,7 @@ impl Shell {
                     | Overlay::DisplayConfirm { .. }
                     | Overlay::KeyGuide
                     | Overlay::PadCapture { .. }
+                    | Overlay::KeyMapper(_)
                     | Overlay::ApkList { .. }
             )
         );
@@ -3764,6 +3998,80 @@ impl Shell {
                     vec![Effect::PadCapture(false)]
                 } else {
                     vec![]
+                }
+            }
+            // The key itself comes from the backend (`on_key_captured`);
+            // here only Back or OK on Cancel, which close it.
+            Overlay::KeyMapper(KeyStep::Capture { .. } | KeyStep::Confirm { .. }) => {
+                if is_ok || action == Action::Back {
+                    self.overlays.pop();
+                }
+                vec![]
+            }
+            Overlay::KeyMapper(KeyStep::Actions { code, index }) => {
+                if action == Action::Back {
+                    self.overlays.pop();
+                    return vec![];
+                }
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let (code, index) = (*code, *index);
+                let current = ctx.prefs.key_map.get(&code);
+                let Some(choice) = key_choices(current.is_some()).get(index).copied() else {
+                    return vec![];
+                };
+                let new = match choice {
+                    KeyChoice::App => {
+                        let index = match current {
+                            Some(key_mapper::Action::App(id)) => key_mapper_apps(ctx)
+                                .iter()
+                                .position(|a| &a.entry.id == id)
+                                .unwrap_or(0),
+                            _ => 0,
+                        };
+                        self.overlays.pop();
+                        self.overlays
+                            .push(Overlay::KeyMapper(KeyStep::Apps { code, index }));
+                        return vec![];
+                    }
+                    KeyChoice::Remove => None,
+                    KeyChoice::Quick => Some(key_mapper::Action::Quick),
+                    KeyChoice::Home => Some(key_mapper::Action::Home),
+                    KeyChoice::Back => Some(key_mapper::Action::Back),
+                };
+                self.overlays.pop();
+                if new.as_ref() == current {
+                    vec![]
+                } else {
+                    vec![Effect::SaveKeyMapping(code, new)]
+                }
+            }
+            Overlay::KeyMapper(KeyStep::Apps { code, index }) => {
+                let code = *code;
+                if action == Action::Back {
+                    // Back to the actions, on "Open app".
+                    let index = key_choices(ctx.prefs.key_map.contains_key(&code))
+                        .iter()
+                        .position(|&k| k == KeyChoice::App)
+                        .unwrap_or(0);
+                    self.overlays.pop();
+                    self.overlays
+                        .push(Overlay::KeyMapper(KeyStep::Actions { code, index }));
+                    return vec![];
+                }
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let Some(app) = key_mapper_apps(ctx).get(*index).copied() else {
+                    return vec![];
+                };
+                let new = key_mapper::Action::App(app.entry.id.clone());
+                self.overlays.pop();
+                if ctx.prefs.key_map.get(&code) == Some(&new) {
+                    vec![]
+                } else {
+                    vec![Effect::SaveKeyMapping(code, Some(new))]
                 }
             }
             Overlay::ApkList { index } => {

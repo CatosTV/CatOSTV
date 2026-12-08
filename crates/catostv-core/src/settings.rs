@@ -309,6 +309,8 @@ pub enum RowId {
     AndroidStore,
     CastReceiver,
     PhoneRemote,
+    /// Remote keys mapped to Quick Settings, Home, Back or an app.
+    KeyMapper,
     KdeConnect,
     KdeDevice(usize),
     KeyGuide,
@@ -855,17 +857,25 @@ pub fn rows_for(cat: Category, ctx: &ShellContext, apps_filter: &str) -> Vec<Row
             v
         }
         Category::Keys => {
-            // Pairing first; then every connected controller with its
-            // button layout (USB consoles pads too); then Bluetooth
-            // remotes/keyboards and controllers that are not connected. No
-            // rows for things that are not there, no explanations.
-            let mut v = vec![row(
-                RowId::BtPair,
-                "Pair a controller or remote",
-                "",
-                "",
-                RowKind::Primary,
-            )];
+            let mut v = vec![
+                row(
+                    RowId::BtPair,
+                    "Pair a controller or remote",
+                    "",
+                    "",
+                    RowKind::Primary,
+                ),
+                row(
+                    RowId::KeyMapper,
+                    "Key Mapper",
+                    "",
+                    match ctx.prefs.key_map.len() {
+                        0 => String::new(),
+                        n => n.to_string(),
+                    },
+                    RowKind::Action,
+                ),
+            ];
             let same = |a: &str, b: &str| a.contains(b) || b.contains(a);
             for (i, name) in sys.controllers.iter().enumerate() {
                 v.push(row(
@@ -1447,6 +1457,28 @@ mod tests {
             notes: vec![],
         }]));
         assert_eq!(u.app_status(), "1 update available");
+    }
+
+    #[test]
+    fn key_mapper_is_in_navigation_with_its_count() {
+        let sys = SystemSnapshot::default();
+        let (mut p, d) = (UiPrefs::default(), DisplayPrefs::default());
+        let ctx = ctx_with(&sys, &p, &d);
+        assert!(
+            rows(Category::Connect, &ctx)
+                .iter()
+                .all(|r| r.id != RowId::KeyMapper)
+        );
+        let navigation = rows(Category::Keys, &ctx);
+        assert_eq!(navigation[0].id, RowId::BtPair);
+        assert_eq!(navigation[1].id, RowId::KeyMapper);
+        let code = (0..=0x2ffu16)
+            .find(|&c| crate::key_mapper::key_name(c).is_some())
+            .unwrap();
+        p.key_map.insert(code, crate::key_mapper::Action::Home);
+        let r = rows(Category::Keys, &ctx_with(&sys, &p, &d));
+        let mapper = r.iter().find(|r| r.id == RowId::KeyMapper).unwrap();
+        assert_eq!((mapper.kind, mapper.value.as_str()), (RowKind::Action, "1"));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! the shell from starting). Display preferences (mode, scale, picture fit)
 //! live separately in [`crate::display::DisplayPrefs`].
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Selectable interface accent colours: `(name, label)`. The GUI maps the
@@ -130,6 +131,21 @@ pub struct UiPrefs {
     /// Mouse mode chosen per app (app id, on) in the Control Center; apps
     /// not listed follow `cursor::starts_on`.
     pub mouse_apps: Vec<(String, bool)>,
+    /// Settings → Navigation & controllers → Key Mapper: remote key code → action.
+    /// Only keys [`crate::key_mapper::key_name`] supports are kept.
+    pub key_map: BTreeMap<u16, crate::key_mapper::Action>,
+}
+
+/// One `key_map = 0x<code> <action>` line, if the key is supported and the
+/// action is one CatosTV knows.
+fn parse_key_map(v: &str) -> Option<(u16, crate::key_mapper::Action)> {
+    let (code, action) = v.split_once(char::is_whitespace)?;
+    let code = match code.strip_prefix("0x") {
+        Some(h) => u16::from_str_radix(h, 16).ok()?,
+        None => code.parse().ok()?,
+    };
+    crate::key_mapper::key_name(code)?;
+    Some((code, crate::key_mapper::Action::parse(action.trim())?))
 }
 
 /// Settings → Customization → Home background: key and label. "glow" is
@@ -197,6 +213,7 @@ impl Default for UiPrefs {
             hidden_pin_hash: None,
             home_background: DEFAULT_HOME_BACKGROUND.into(),
             mouse_apps: Vec::new(),
+            key_map: BTreeMap::new(),
         }
     }
 }
@@ -350,6 +367,11 @@ impl UiPrefs {
                 "android_variant" if v == "gapps" || v == "vanilla" => {
                     p.android_variant = v.to_string()
                 }
+                "key_map" if v.len() <= 512 => {
+                    if let Some((code, action)) = parse_key_map(v) {
+                        p.key_map.insert(code, action);
+                    }
+                }
                 "pad_bind" => {
                     let mut it = v.split_whitespace();
                     if let (Some(action), Some(code)) = (it.next(), it.next())
@@ -413,6 +435,14 @@ impl UiPrefs {
                 "mouse_app = {id} {}\n",
                 if *on { "on" } else { "off" }
             ));
+        }
+        for (code, action) in &self.key_map {
+            let action: String = action
+                .encode()
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect();
+            s.push_str(&format!("key_map = 0x{code:x} {action}\n"));
         }
         s
     }
@@ -548,6 +578,7 @@ mod tests {
             hidden_pin_hash: Some("$argon2id$v=19$test".into()),
             home_background: "photos".into(),
             mouse_apps: vec![("io.freetubeapp.FreeTube".into(), true)],
+            key_map: BTreeMap::new(),
         };
         assert_eq!(UiPrefs::from_conf(&p.to_conf()), p);
         // Home background: cats by default, unknown values ignored, wraps.
@@ -597,6 +628,25 @@ mod tests {
         assert!(!q.nintendo_for("Switch Pro"));
         let junk = UiPrefs::from_conf("accent = neon\n???\nkey_guide_seen=maybe\n");
         assert_eq!(junk, UiPrefs::default());
+    }
+
+    #[test]
+    fn key_map_round_trips_and_drops_junk() {
+        use crate::key_mapper::{Action, key_name};
+        let mut supported = (0..=0x2ffu16).filter(|&c| key_name(c).is_some());
+        let (a, b) = (supported.next().unwrap(), supported.next().unwrap());
+        let mut p = UiPrefs::default();
+        p.key_map.insert(a, Action::Quick);
+        p.key_map.insert(b, Action::App("org.videolan.VLC".into()));
+        assert_eq!(UiPrefs::from_conf(&p.to_conf()), p);
+        // Reserved or unknown keys, unknown actions and junk are dropped.
+        let reserved = (0..=0x2ffu16).find(|&c| key_name(c).is_none()).unwrap();
+        let junk = UiPrefs::from_conf(&format!(
+            "key_map = 0x{reserved:x} {}\nkey_map = 0x{a:x} fly\nkey_map = zz {}\nkey_map =\n",
+            Action::Home.encode(),
+            Action::Home.encode(),
+        ));
+        assert!(junk.key_map.is_empty());
     }
 
     #[test]

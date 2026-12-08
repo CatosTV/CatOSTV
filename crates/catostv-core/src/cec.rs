@@ -231,9 +231,8 @@ pub struct KeyMapping {
 /// | Volume Up/Down, Mute        | XF86Audio…Volume/Mute  | wpctl (labwc bindings)   |
 /// | Play, Pause, Stop, …        | XF86AudioPlay, …       | media apps (MPRIS)       |
 ///
-/// Deliberately unmapped: Power/Power Toggle/Off/On (the TV remote must
-/// never shut down the PC), colour keys F1–F4 (no agreed keysym), EPG,
-/// Help, diagonal directions, Record.
+/// Information and the four colour buttons are available in Key Mapper.
+/// Power commands, EPG, Help, diagonal directions and Record are ignored.
 pub fn map_key(code: u8) -> Option<KeyMapping> {
     use Policy::*;
     let (keysym, policy) = match code {
@@ -262,6 +261,7 @@ pub fn map_key(code: u8) -> Option<KeyMapping> {
         0x2C => ("BackSpace", Repeat),        // Clear
         0x30 | 0x37 => ("Page_Up", Repeat),   // Channel Up / Page Up
         0x31 | 0x38 => ("Page_Down", Repeat), // Channel Down / Page Down
+        0x35 => ("XF86Info", Once),
         0x41 => ("XF86AudioRaiseVolume", Repeat),
         0x42 => ("XF86AudioLowerVolume", Repeat),
         0x43 | 0x65 => ("XF86AudioMute", Once), // Mute / Mute Function
@@ -273,6 +273,10 @@ pub fn map_key(code: u8) -> Option<KeyMapping> {
         0x49 => ("XF86AudioForward", Repeat),
         0x4B => ("XF86AudioNext", Once), // Forward (skip)
         0x4C => ("XF86AudioPrev", Once), // Backward (skip)
+        0x71 => ("XF86Blue", Once),
+        0x72 => ("XF86Red", Once),
+        0x73 => ("XF86Green", Once),
+        0x74 => ("XF86Yellow", Once),
         _ => return None,
     };
     Some(KeyMapping { keysym, policy })
@@ -649,7 +653,22 @@ type:                unknown
         assert_eq!(k(0x41), Some("XF86AudioRaiseVolume"));
         assert_eq!(k(0x44), Some("XF86AudioPlay"));
         assert_eq!(k(0x46), Some("XF86AudioPause"));
-        for never in [0x40, 0x6B, 0x6C, 0x6D, 0x71, 0x72, 0x73, 0x74, 0x53, 0xFF] {
+        for (code, keysym) in [
+            (0x35, "XF86Info"),
+            (0x71, "XF86Blue"),
+            (0x72, "XF86Red"),
+            (0x73, "XF86Green"),
+            (0x74, "XF86Yellow"),
+        ] {
+            assert_eq!(
+                map_key(code),
+                Some(KeyMapping {
+                    keysym,
+                    policy: Policy::Once
+                })
+            );
+        }
+        for never in [0x40, 0x6B, 0x6C, 0x6D, 0x53, 0xFF] {
             assert_eq!(k(never), None, "{never:#x}");
         }
         assert_eq!(map_key(0x00).unwrap().policy, Policy::Hold { long: "F2" });

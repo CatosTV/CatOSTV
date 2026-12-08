@@ -23,11 +23,21 @@
 //! button, Back ends it) and passes every other key on through its own
 //! keyboard. Controllers move the pointer with the left stick or D-pad.
 //!
+//! Key Mapper capture (`catostv_core::key_mapper`): while Settings → Key
+//! Mapper waits for a key (the shell keeps `$XDG_RUNTIME_DIR/catostv-key-capture`
+//! fresh) and CatosTV is in front, each fresh press (not a repeat) of a
+//! keyboard or remote is sent to the shell as `key-captured CODE`: the code
+//! of a key that can be mapped, or 0 for any other key. Nothing is held;
+//! arrows, OK and Back send nothing and keep working in the prompt, and
+//! the escape gesture is off meanwhile.
+//!
 //! Privacy: this program can read every keystroke. It logs device names and
 //! Back-class gestures only, never other key codes, and keeps no key
 //! history beyond the gesture detector's state. In mouse mode the keys it
 //! passes on are written to the virtual keyboard and forgotten (only which
-//! keys are down right now is kept, to let go of them at the end).
+//! keys are down right now is kept, to let go of them at the end). Key
+//! Mapper capture sends only codes of the few keys that can be mapped
+//! (never typing), and only while the prompt is open.
 
 use catostv_core::cursor::{self, Click, Clicker, Dir, Motion, Role};
 use catostv_core::evdev::{self, DeviceMsg, ScanNotice, Watcher};
@@ -36,7 +46,7 @@ use catostv_core::gesture::{self, Detector, Gesture};
 use catostv_core::ipc::{self, ShellCommand};
 use catostv_core::process::{Cmd, Runner, SystemRunner};
 use catostv_core::uinput::{self, BTN_LEFT, BTN_RIGHT, Front, VirtualKeyboard, VirtualMouse};
-use catostv_core::{compositor, prefs};
+use catostv_core::{compositor, key_mapper, prefs};
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::{Duration, Instant};
@@ -586,6 +596,72 @@ impl Mouse {
     }
 }
 
+// ------------------------------------------------------- key capture
+
+/// The same key from two of a remote's devices this close together is one
+/// press (seconds). Far below how fast anyone presses a key three times.
+const SAME_PRESS: f64 = 0.05;
+
+/// Key Mapper capture: follows the shell's flag.
+#[derive(Default)]
+struct Capture {
+    on: bool,
+    next_check: Option<Instant>,
+    /// The last key handed over: device, code, time.
+    last: Option<(String, u16, f64)>,
+}
+
+impl Capture {
+    /// Look at the flag (every [`MOUSE_CHECK`]). Capture is on only while
+    /// the flag is fresh and CatosTV itself is in front.
+    fn check(&mut self, watcher: &Watcher, detector: &mut Detector) {
+        let now = Instant::now();
+        if self.next_check.is_some_and(|t| now < t) {
+            return;
+        }
+        self.next_check = Some(now + MOUSE_CHECK);
+        let want = key_mapper::capture_active() && uinput::front() == Front::Shell;
+        if want == self.on {
+            return;
+        }
+        self.on = want;
+        self.last = None;
+        watcher.set_capture(want);
+        // Back stays plain Back in the prompt: no escape gesture is
+        // started, or finished, around it.
+        detector.reset();
+        log(if want {
+            "key capture on"
+        } else {
+            "key capture off"
+        });
+    }
+
+    /// Hand a captured key to the shell. Never logged.
+    fn key(&mut self, device: String, code: u16, now: f64, dry_run: bool) {
+        if !self.on {
+            return; // read just before capture ended
+        }
+        if let Some((d, c, t)) = &self.last
+            && *c == code
+            && *d != device
+            && now - t < SAME_PRESS
+        {
+            return;
+        }
+        self.last = Some((device, code, now));
+        if dry_run {
+            match code {
+                key_mapper::INELIGIBLE => println!("key capture: a key that cannot be mapped"),
+                _ => println!("key capture: key {code} (dry run, not sent)"),
+            }
+            return;
+        }
+        // The shell may be restarting; the user presses the key again.
+        let _ = ipc::send(ShellCommand::KeyCaptured(code));
+    }
+}
+
 fn run(watcher: &mut Watcher, dry_run: bool) -> ! {
     log(&format!(
         "started{}: escape = {}x Back within {} s, or Back held {} s",
@@ -602,11 +678,13 @@ fn run(watcher: &mut Watcher, dry_run: bool) -> ! {
     let mut next_scan = Instant::now();
     let mut said_none = false;
     let mut mouse = Mouse::default();
+    let mut capture = Capture::default();
     loop {
         // Mouse mode follows the shell (never in a dry run).
         if !dry_run {
             mouse.check(watcher, &mut pads);
         }
+        capture.check(watcher, &mut detector);
         if Instant::now() >= next_scan {
             // Controller settings may have changed in Settings.
             ui = prefs::load();
@@ -662,9 +740,15 @@ fn run(watcher: &mut Watcher, dry_run: bool) -> ! {
 
         match watcher.recv_timeout(timeout) {
             Some(DeviceMsg::Key { event, .. }) => {
-                if let Some(g) = detector.on_key(event) {
+                // While the Key Mapper prompt is open Back is only Back.
+                if !capture.on
+                    && let Some(g) = detector.on_key(event)
+                {
                     act(g, dry_run);
                 }
+            }
+            Some(DeviceMsg::Captured { device, code }) => {
+                capture.key(device, code, watcher.now(), dry_run);
             }
             Some(DeviceMsg::Raw {
                 device,

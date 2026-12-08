@@ -5,8 +5,14 @@
 //! (fallback `/tmp/catostv-shell-<uid>.sock` when `XDG_RUNTIME_DIR` is unset).
 //!
 //! To add a
-//! command: add a variant to [`ShellCommand`], extend `ALL`, `as_str` and
-//! `parse`, handle it in `shell::Shell::handle_ipc`, and update the docs.
+//! command: add a variant to [`ShellCommand`], extend `ALL` (commands
+//! without a number), `as_str` and `parse`, handle it in
+//! `shell::Shell::handle_ipc`, and update the docs.
+//!
+//! Two commands carry a key code: `key-captured CODE` and `mapped-key CODE`
+//! (one ASCII space, decimal, no sign or leading zero). Only codes the Key
+//! Mapper accepts are valid ([`crate::key_mapper`]); anything else is
+//! dropped like any unknown datagram.
 
 use crate::error::{Error, Result};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -49,9 +55,16 @@ pub enum ShellCommand {
     /// The volume panel with its list of sound outputs open (Left on the
     /// panel the Catfyn player draws).
     VolumeOutputs,
+    /// `catostv-inputd` saw a key pressed while Settings → Key Mapper waits
+    /// for one: the code of a key that can be mapped, or
+    /// [`crate::key_mapper::INELIGIBLE`] (0) for any key that cannot.
+    KeyCaptured(u16),
+    /// labwc ran a Key Mapper binding (`catostv-ctl mapped-key CODE`).
+    MappedKey(u16),
 }
 
 impl ShellCommand {
+    /// Every command without a key code.
     pub const ALL: [ShellCommand; 20] = [
         Self::Home,
         Self::Quick,
@@ -75,6 +88,7 @@ impl ShellCommand {
         Self::VolumeOutputs,
     ];
 
+    /// The command's name (without its key code; see [`Self::encode`]).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Home => "home",
@@ -97,7 +111,30 @@ impl ShellCommand {
             Self::VolumeDown => "volume-down",
             Self::Mute => "mute",
             Self::VolumeOutputs => "volume-outputs",
+            Self::KeyCaptured(_) => "key-captured",
+            Self::MappedKey(_) => "mapped-key",
         }
+    }
+
+    /// The datagram: the name, then the key code if there is one.
+    pub fn encode(self) -> String {
+        match self {
+            Self::KeyCaptured(code) | Self::MappedKey(code) => {
+                format!("{} {code}", self.as_str())
+            }
+            _ => self.as_str().to_string(),
+        }
+    }
+
+    pub fn has_code(self) -> bool {
+        matches!(self, Self::KeyCaptured(_) | Self::MappedKey(_))
+    }
+
+    /// `MappedKey` from `catostv-ctl mapped-key CODE`'s argument.
+    pub fn mapped_key(code: &str) -> Option<Self> {
+        parse_code(code)
+            .filter(|&c| crate::key_mapper::key_name(c).is_some())
+            .map(Self::MappedKey)
     }
 
     /// The navigation action of a `nav-*` command.
@@ -117,16 +154,38 @@ impl ShellCommand {
 
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
-        Self::ALL.into_iter().find(|c| c.as_str() == s)
+        if let Some(c) = Self::ALL.into_iter().find(|c| c.as_str() == s) {
+            return Some(c);
+        }
+        let (name, code) = s.split_once(' ')?;
+        match name {
+            "key-captured" => parse_code(code)
+                .filter(|&c| {
+                    c == crate::key_mapper::INELIGIBLE || crate::key_mapper::key_name(c).is_some()
+                })
+                .map(Self::KeyCaptured),
+            "mapped-key" => Self::mapped_key(code),
+            _ => None,
+        }
     }
 
     pub fn usage() -> String {
         let names: Vec<&str> = Self::ALL.iter().map(|c| c.as_str()).collect();
-        format!("usage: catostv-ctl <{}>", names.join("|"))
+        format!("usage: catostv-ctl <{}|mapped-key CODE>", names.join("|"))
     }
 }
 
-fn current_uid() -> u32 {
+/// A key code as written in a datagram: 1 to 5 ASCII digits, no leading
+/// zero (except "0" itself), at most 65535.
+fn parse_code(s: &str) -> Option<u16> {
+    let canonical = !s.is_empty()
+        && s.len() <= 5
+        && s.bytes().all(|b| b.is_ascii_digit())
+        && (s == "0" || !s.starts_with('0'));
+    if canonical { s.parse().ok() } else { None }
+}
+
+pub(crate) fn current_uid() -> u32 {
     std::fs::metadata("/proc/self")
         .map(|m| m.uid())
         .unwrap_or(0)
@@ -145,7 +204,7 @@ pub fn send(command: ShellCommand) -> Result<()> {
 
 pub fn send_to(path: &Path, command: ShellCommand) -> Result<()> {
     let sock = UnixDatagram::unbound()?;
-    sock.send_to(command.as_str().as_bytes(), path)
+    sock.send_to(command.encode().as_bytes(), path)
         .map_err(|e| {
             if matches!(
                 e.kind(),
@@ -212,6 +271,59 @@ mod tests {
         assert_eq!(ShellCommand::parse(" home\n"), Some(ShellCommand::Home));
         assert_eq!(ShellCommand::parse("rm -rf"), None);
         assert!(ShellCommand::usage().contains("home|quick|settings"));
+        assert!(ShellCommand::usage().contains("|mapped-key CODE>"));
+        assert!(ShellCommand::ALL.iter().all(|c| !c.has_code()));
+    }
+
+    #[test]
+    fn key_codes_round_trip_and_nothing_else_parses() {
+        use ShellCommand::{KeyCaptured, MappedKey};
+        for c in [
+            KeyCaptured(148),
+            KeyCaptured(0),
+            MappedKey(148),
+            MappedKey(226),
+        ] {
+            assert!(c.has_code());
+            assert_eq!(ShellCommand::parse(&c.encode()), Some(c), "{}", c.encode());
+        }
+        assert_eq!(MappedKey(148).encode(), "mapped-key 148");
+        assert_eq!(KeyCaptured(0).encode(), "key-captured 0");
+        assert_eq!(MappedKey(148).as_str(), "mapped-key");
+        assert_eq!(
+            ShellCommand::parse("mapped-key 148\n"),
+            Some(MappedKey(148))
+        );
+        assert_eq!(ShellCommand::mapped_key("150"), Some(MappedKey(150)));
+        for bad in [
+            "mapped-key",
+            "mapped-key ",
+            "mapped-key 0",   // the "cannot be mapped" marker is not a key
+            "mapped-key 30",  // a letter
+            "mapped-key 183", // F13: Control Center's keysym
+            "mapped-key 0148",
+            "mapped-key +148",
+            "mapped-key -148",
+            "mapped-key 148 1",
+            "mapped-key  148",
+            "mapped-key\t148",
+            "mapped-key 65536",
+            "mapped-key 1480000",
+            "mapped-key 0x94",
+            "mapped-key 1e2",
+            "key-captured",
+            "key-captured 30", // typing never travels
+            "key-captured 00",
+            "key-captured 158",
+            "home 1",
+            "pad-captured 148",
+            "Mapped-key 148",
+        ] {
+            assert_eq!(ShellCommand::parse(bad), None, "{bad:?}");
+        }
+        for bad in ["", "0", "30", "0148", " 148", "148 ", "65536"] {
+            assert_eq!(ShellCommand::mapped_key(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -233,13 +345,32 @@ mod tests {
             .send_to(b"garbage", &path)
             .unwrap();
         send_to(&path, ShellCommand::Home).unwrap();
-        let got: Vec<_> = (0..3)
+        // Key codes arrive as they were sent; one that cannot be mapped is
+        // dropped.
+        send_to(&path, ShellCommand::KeyCaptured(148)).unwrap();
+        send_to(&path, ShellCommand::KeyCaptured(148)).unwrap();
+        UnixDatagram::unbound()
+            .unwrap()
+            .send_to(b"mapped-key 30", &path)
+            .unwrap();
+        send_to(&path, ShellCommand::KeyCaptured(0)).unwrap();
+        send_to(&path, ShellCommand::MappedKey(226)).unwrap();
+        let got: Vec<_> = (0..7)
             .map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap())
             .collect();
         assert_eq!(
             got,
-            vec![ShellCommand::Quick, ShellCommand::Power, ShellCommand::Home]
+            vec![
+                ShellCommand::Quick,
+                ShellCommand::Power,
+                ShellCommand::Home,
+                ShellCommand::KeyCaptured(148),
+                ShellCommand::KeyCaptured(148),
+                ShellCommand::KeyCaptured(0),
+                ShellCommand::MappedKey(226),
+            ]
         );
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         let _ = std::fs::remove_file(path);
     }
 

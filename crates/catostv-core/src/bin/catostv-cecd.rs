@@ -255,7 +255,7 @@ impl Injector {
     fn new(dry_run: bool) -> Self {
         Self {
             dry_run,
-            keys: catostv_core::uinput::KeySender::new("CatosTV TV remote"),
+            keys: catostv_core::uinput::KeySender::new(catostv_core::uinput::CEC_KEYBOARD),
             last_warning: None,
         }
     }

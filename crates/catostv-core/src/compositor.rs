@@ -23,6 +23,8 @@ use crate::process::{Cmd, Runner};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub const SHOW_SHELL_KEYBIND: &str = "W-A-F11";
 pub const SHOW_APP_KEYBIND: &str = "W-A-F12";
 pub const OVER_APP_KEYBIND: &str = "W-A-F9";
@@ -149,6 +151,7 @@ fn tv_output_xml(mut xml: String, connector: &str) -> Result<String> {
 
 /// Move windows without changing which outputs are active for HDMI audio.
 pub fn set_tv_output(r: &mut dyn Runner, config: &Path, connector: &str) -> Result<()> {
+    let _lock = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let old = std::fs::read_to_string(config)?;
     let xml = tv_output_xml(old.clone(), connector)?;
     if xml != old {

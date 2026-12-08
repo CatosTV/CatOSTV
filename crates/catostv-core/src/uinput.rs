@@ -26,6 +26,8 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub const CEC_KEYBOARD: &str = "CatosTV TV remote";
+
 pub const KEY_ESC: u16 = 1;
 pub const KEY_BACKSPACE: u16 = 14;
 pub const KEY_ENTER: u16 = 28;
@@ -52,6 +54,11 @@ pub const KEY_HOMEPAGE: u16 = 172;
 pub const KEY_PAUSECD: u16 = 201;
 pub const KEY_FASTFORWARD: u16 = 208;
 pub const KEY_SELECT: u16 = 353;
+pub const KEY_INFO: u16 = 358;
+pub const KEY_RED: u16 = 398;
+pub const KEY_GREEN: u16 = 399;
+pub const KEY_YELLOW: u16 = 400;
+pub const KEY_BLUE: u16 = 401;
 
 /// The evdev key that produces this XKB keysym with the standard keymap
 /// (the keysyms CEC and the phone remote use, see `cec::map_key` and
@@ -92,6 +99,11 @@ pub fn code_for_keysym(keysym: &str) -> Option<u16> {
         "XF86AudioForward" => KEY_FASTFORWARD,
         "XF86AudioNext" => KEY_NEXTSONG,
         "XF86AudioPrev" => KEY_PREVIOUSSONG,
+        "XF86Info" => KEY_INFO,
+        "XF86Red" => KEY_RED,
+        "XF86Green" => KEY_GREEN,
+        "XF86Yellow" => KEY_YELLOW,
+        "XF86Blue" => KEY_BLUE,
         _ => return None,
     })
 }
@@ -134,6 +146,11 @@ pub const ALL_KEYS: &[u16] = &[
     KEY_PAUSECD,
     KEY_FASTFORWARD,
     KEY_SELECT,
+    KEY_INFO,
+    KEY_RED,
+    KEY_GREEN,
+    KEY_YELLOW,
+    KEY_BLUE,
 ];
 
 /// What is on screen, as written by catostv-shell to

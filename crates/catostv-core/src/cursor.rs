@@ -49,9 +49,10 @@ pub fn set_on(on: bool) {
 /// its own devices (it would read back what it sent).
 pub const MOUSE_NAME: &str = "CatosTV mouse";
 pub const KEYS_NAME: &str = "CatosTV keys";
+pub const MAPPED_KEYS_NAME: &str = "CatosTV mapped keys";
 
 pub fn is_own_device(name: &str) -> bool {
-    name == MOUSE_NAME || name == KEYS_NAME
+    matches!(name, MOUSE_NAME | KEYS_NAME | MAPPED_KEYS_NAME)
 }
 
 // ----------------------------------------------------------- which apps

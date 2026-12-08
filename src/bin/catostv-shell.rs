@@ -24,6 +24,7 @@ use catostv_core::flatpak::{self, InstallPhase, InstallProgress};
 use catostv_core::input::{Action, InputMapper};
 use catostv_core::ipc::{self, ShellCommand};
 use catostv_core::jellyfin::{self as jf, Item};
+use catostv_core::key_mapper;
 use catostv_core::lifecycle::{AppManager, LaunchResult, LifecycleEvent};
 use catostv_core::net::{self, WifiNetwork};
 use catostv_core::prefs::{self, UiPrefs};
@@ -35,7 +36,7 @@ use catostv_core::{
 };
 use eframe::egui::{self, Rect};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -75,6 +76,7 @@ enum Msg {
     LeftApp,
     /// A command from catostv-ctl / catostv-inputd, with when it arrived.
     Ipc(ShellCommand, Instant),
+    MappedApp(String),
     System(Box<SystemSnapshot>, Vec<AppEntry>),
     Playback(Vec<catostv_core::playback::NowPlaying>),
     PlayerGone(catostv_core::playback::Source),
@@ -192,6 +194,8 @@ struct Watch {
     /// Last time the shell drew a frame; old = the shell is hidden.
     last_frame: Option<Instant>,
     appliance: bool,
+    key_mapper_open: bool,
+    key_map: BTreeMap<u16, key_mapper::Action>,
     /// The Android app CatosTV opened last, and when: an app that
     /// never comes to the front is noticed after [`ANDROID_START_GRACE`].
     android_opened: Option<(String, Instant)>,
@@ -202,6 +206,13 @@ struct Watch {
     /// When a frame was last drawn while blank (see [`wait_for_blank`]).
     blank_drawn: Option<Instant>,
 }
+
+/// The shell repaints at least once a second while visible.
+const HIDDEN_AFTER: Duration = Duration::from_millis(1500);
+/// Hidden sooner right after opening an app: the switch to it comes
+/// 60 ms after `Watch::blank` is set (leaving an app that was still
+/// loading showed Android's home screen until the 1.5 s were over).
+const BEHIND_APP_AFTER: Duration = Duration::from_millis(200);
 
 /// How long an Android app may take to come to the front after CatosTV
 /// opened it before Android's launcher or an older app showing instead
@@ -254,12 +265,6 @@ fn spawn_app_watcher(
     // Short: when an app closes, Android's window underneath shows until
     // this notices and CatosTV comes back.
     const TICK: Duration = Duration::from_millis(120);
-    // The shell repaints at least once a second while visible.
-    const HIDDEN_AFTER: Duration = Duration::from_millis(1500);
-    // Hidden sooner right after opening an app: the switch to it comes
-    // 60 ms after `Watch::blank` is set (leaving an app that was still
-    // loading showed Android's home screen until the 1.5 s were over).
-    const BEHIND_APP_AFTER: Duration = Duration::from_millis(200);
     // The app in front is captured for Recents a moment after it comes to
     // the front, then now and then while it stays (each capture is a 4K
     // screenshot: every 4 s kept a core busy and the fans going).
@@ -870,6 +875,8 @@ struct ShellApp {
     page_since: Instant,
     last_page: Page,
     confirm_deadline: Option<Instant>,
+    key_capture: key_mapper::CaptureLease,
+    key_capture_deadline: Option<Instant>,
     /// Controller navigation waiting for the next frame.
     pending_nav: Vec<catostv_core::input::Action>,
     /// Last time the shell asked to be full screen again, how many times
@@ -1218,6 +1225,8 @@ impl ShellApp {
             page_since: Instant::now(),
             last_page: Page::Home,
             confirm_deadline: None,
+            key_capture: key_mapper::CaptureLease::default(),
+            key_capture_deadline: None,
             pending_scale: None,
             pending_video_output: false,
             pending_nav: Vec::new(),
@@ -1246,7 +1255,63 @@ impl ShellApp {
         };
         let (tx, ctx) = app.jobs.sender();
         let watch = app.watch.clone();
+        let _ = key_mapper::set_capture(false);
+        let config = compositor::config_path(&app.home);
+        if config.is_file() || !app.prefs.key_map.is_empty() {
+            match key_mapper::apply(&mut SystemRunner, &config, &app.prefs.key_map) {
+                Ok(()) => lock(&watch).key_map = app.prefs.key_map.clone(),
+                Err(e) => {
+                    eprintln!("catostv-shell: could not load remote key mappings: {e}");
+                    if !app.prefs.key_map.is_empty() {
+                        app.show_toast(&cc.egui_ctx, "Could not load remote key mappings");
+                    }
+                }
+            }
+        }
+        let key_sender = Mutex::new(uinput::KeySender::new(cursor::MAPPED_KEYS_NAME));
         if let Err(e) = ipc::spawn_listener(ipc::socket_path(), move |cmd| {
+            let cmd = if let ShellCommand::MappedKey(code) = cmd {
+                let (action, appliance, hidden) = {
+                    let w = lock(&watch);
+                    if w.key_mapper_open {
+                        return;
+                    }
+                    (
+                        w.key_map.get(&code).cloned(),
+                        w.appliance,
+                        w.last_frame.is_none_or(|t| t.elapsed() > HIDDEN_AFTER)
+                            || w.blank.is_some_and(|t| t.elapsed() > BEHIND_APP_AFTER),
+                    )
+                };
+                match action {
+                    None => return,
+                    Some(key_mapper::Action::Quick) => ShellCommand::Quick,
+                    Some(key_mapper::Action::Home) if appliance => {
+                        // Let the stock Home shortcut move and focus the shell
+                        // window, including when Control Center is over an app.
+                        let _ =
+                            SystemRunner.run_ok(&Cmd::new("wtype").args(["-k", "XF86HomePage"]));
+                        return;
+                    }
+                    Some(key_mapper::Action::Home) => ShellCommand::Home,
+                    Some(key_mapper::Action::Back) if appliance && hidden => {
+                        // KeySender translates Escape to KEY_BACK for Android.
+                        let _ = lock(&key_sender).tap("Escape");
+                        return;
+                    }
+                    Some(key_mapper::Action::Back) => ShellCommand::NavBack,
+                    Some(key_mapper::Action::App(id)) => {
+                        let _ = tx.send(Msg::MappedApp(id));
+                        ctx.request_repaint();
+                        if appliance && hidden {
+                            let _ = compositor::show_shell_workspace(&mut SystemRunner, true);
+                        }
+                        return;
+                    }
+                }
+            } else {
+                cmd
+            };
             // Back ×3 / hold Back inside an app (catostv-inputd): switch to
             // CatosTV right here, the UI loop is paused while an app is in
             // front, so queuing it did nothing.
@@ -1623,6 +1688,7 @@ impl ShellApp {
             && self.over_app.is_none()
             && self.launching.is_none()
             && self.confirm_deadline.is_none()
+            && self.key_capture_deadline.is_none()
             && self.shell.volume.is_none()
             && !self.sys.android_setup.as_ref().is_some_and(|s| s.running())
             && !self.sys.android_repairing
@@ -2210,6 +2276,49 @@ impl ShellApp {
                 ctx,
                 &catostv::i18n::tr("Could not save: %1").replace("%1", &e.to_string()),
             );
+        }
+    }
+
+    fn sync_key_mapper(&self) {
+        lock(&self.watch).key_mapper_open = self.shell.key_mapper_open();
+    }
+
+    fn save_key_mapping(
+        &mut self,
+        ctx: &egui::Context,
+        code: u16,
+        action: Option<key_mapper::Action>,
+    ) {
+        let mut next = self.prefs.clone();
+        match action {
+            Some(action) => {
+                next.key_map.insert(code, action);
+            }
+            None => {
+                next.key_map.remove(&code);
+            }
+        }
+        let config = compositor::config_path(&self.home);
+        let result = key_mapper::apply(&mut SystemRunner, &config, &next.key_map).and_then(|()| {
+            if let Err(e) = prefs::save(&next) {
+                if let Err(rollback) =
+                    key_mapper::apply(&mut SystemRunner, &config, &self.prefs.key_map)
+                {
+                    eprintln!("catostv-shell: could not restore remote key mappings: {rollback}");
+                }
+                return Err(e.into());
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => {
+                lock(&self.watch).key_map = next.key_map.clone();
+                self.prefs = next;
+            }
+            Err(e) => {
+                eprintln!("catostv-shell: could not save remote key mapping: {e}");
+                self.show_toast(ctx, "Could not save remote key mapping");
+            }
         }
     }
 
@@ -2841,6 +2950,20 @@ impl ShellApp {
                 self.prefs.android_variant = v;
                 self.save_prefs(ctx);
             }
+            Effect::KeyCapture(on) => {
+                self.sync_key_mapper();
+                self.key_capture_deadline = on.then(|| {
+                    let timeout = Duration::from_secs(catostv_core::shell::KEY_CAPTURE_SECS);
+                    self.last_input = Instant::now();
+                    ctx.request_repaint_after(timeout);
+                    self.last_input + timeout
+                });
+                if let Err(e) = self.key_capture.sync(on) {
+                    eprintln!("catostv-shell: remote key capture: {e}");
+                    self.show_toast(ctx, "Remote key capture is unavailable");
+                }
+            }
+            Effect::SaveKeyMapping(code, action) => self.save_key_mapping(ctx, code, action),
             Effect::PadCapture(on) => {
                 let flag = catostv_core::gamepad::capture_flag();
                 let _ = if on {
@@ -3698,7 +3821,10 @@ impl ShellApp {
         // a dark screen and end the screensaver here. A move or OK that
         // only did that does nothing else, like a key on the screensaver.
         if let Msg::Ipc(cmd, _) = &msg
-            && !matches!(cmd, ShellCommand::PadCaptured)
+            && !matches!(
+                cmd,
+                ShellCommand::PadCaptured | ShellCommand::KeyCaptured(_)
+            )
             && (self.saver.is_some() || self.blank_since.is_some() || self.power.is_off())
         {
             self.saver = None;
@@ -3720,6 +3846,46 @@ impl ShellApp {
                 {
                     self.pending_nav.push(a);
                     ctx.request_repaint();
+                }
+            }
+            Msg::Ipc(ShellCommand::KeyCaptured(code), at) => {
+                if at.elapsed() < Duration::from_millis(400)
+                    && self
+                        .key_capture_deadline
+                        .is_some_and(|deadline| at < deadline)
+                {
+                    self.last_input = Instant::now();
+                    let views = self.views();
+                    let media = self.visible_media();
+                    let sctx = ShellContext {
+                        apps: &views,
+                        sys: &self.sys,
+                        prefs: &self.prefs,
+                        display: &self.display,
+                        media: &media,
+                    };
+                    for effect in self.shell.on_key_captured(code, &sctx) {
+                        self.apply(ctx, effect);
+                    }
+                }
+                self.sync_key_mapper();
+            }
+            Msg::Ipc(ShellCommand::MappedKey(_), _) => {}
+            Msg::MappedApp(id) => {
+                self.saver = None;
+                self.wake_display();
+                self.last_input = Instant::now();
+                self.leaving = None;
+                lock(&self.watch).blank = None;
+                match self
+                    .apps
+                    .iter()
+                    .zip(&self.installed)
+                    .find(|(app, installed)| app.id == id && **installed)
+                    .map(|(app, _)| app.clone())
+                {
+                    Some(app) => self.launch_entry(ctx, &app),
+                    None => self.show_toast(ctx, "This app is unavailable"),
                 }
             }
             Msg::Ipc(ShellCommand::PadCaptured, _) => {
@@ -3762,6 +3928,7 @@ impl ShellApp {
                 for e in self.shell.handle_ipc(cmd) {
                     self.apply(ctx, e);
                 }
+                self.sync_key_mapper();
             }
             Msg::System(s, discovered) => self.on_snapshot(ctx, *s, discovered),
             Msg::Playback(state) => {
@@ -4823,6 +4990,21 @@ impl eframe::App for ShellApp {
                 self.apply(ctx, e);
             }
         }
+        if let Some(deadline) = self.key_capture_deadline {
+            let now = Instant::now();
+            if now >= deadline {
+                self.key_capture_deadline = None;
+                for effect in self.shell.on_key_capture_timeout() {
+                    self.apply(ctx, effect);
+                }
+            } else {
+                if let Err(e) = self.key_capture.sync(true) {
+                    eprintln!("catostv-shell: remote key capture: {e}");
+                }
+                let refresh = self.key_capture.next_refresh().unwrap_or(deadline);
+                ctx.request_repaint_after(deadline.min(refresh).saturating_duration_since(now));
+            }
+        }
         if self.appliance
             && refit_full_screen(
                 ctx,
@@ -5040,6 +5222,7 @@ impl eframe::App for ShellApp {
                 effects.extend(self.shell.handle(action, &sctx));
             }
         }
+        self.sync_key_mapper();
         for e in effects {
             self.apply(&ctx, e);
         }

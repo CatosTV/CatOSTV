@@ -18,7 +18,12 @@
 //!   every other event type (including `EV_MSC` scan codes) is dropped.
 //!   Game controllers are the exception: their face buttons and D-pad pass
 //!   as [`crate::gamepad::PadEvent`]s (they carry no typing), and in mouse
-//!   mode their sticks as [`DeviceMsg::Axis`].
+//!   mode their sticks as [`DeviceMsg::Axis`]. So is Key Mapper capture
+//!   ([`Watcher::set_capture`]): while Settings waits for a key, a fresh
+//!   press passes as [`DeviceMsg::Captured`], with its code only if it is a
+//!   key the Key Mapper can map ([`crate::key_mapper::capture_key`]);
+//!   every other key is just "not mappable". The CEC remote can be captured
+//!   through its virtual keyboard.
 //! * **One thread per device**, doing blocking `read()`s; a read error
 //!   (`ENODEV` when the device is unplugged) or end-of-file ends the thread
 //!   and is reported as [`DeviceMsg::Gone`]. Hot-plug is handled by calling
@@ -209,13 +214,27 @@ pub struct DeviceInfo {
     /// One of mouse mode's own devices ([`crate::cursor::is_own_device`]):
     /// never read, or inputd would read back what it sends.
     pub own: bool,
+    /// Has a key the Key Mapper can map ([`crate::key_mapper::KEYS`]), e.g.
+    /// a remote's media-key device without a Back key.
+    pub mappable: bool,
+    /// One of CatosTV's own virtual keyboards ("CatosTV remote" for
+    /// HDMI-CEC, the phone remote…): read for the escape gesture, never
+    /// for Key Mapper capture, except the HDMI-CEC remote.
+    pub relay: bool,
 }
 
 impl DeviceInfo {
-    /// Watched devices: they send key events and have a Back key, or are
-    /// game controllers.
+    /// Watched devices: they send key events and have a Back key or a key
+    /// the Key Mapper can map, or are game controllers.
     pub fn is_interesting(&self) -> bool {
-        self.has_ev_key && !self.own && (!self.back_keys.is_empty() || self.gamepad)
+        self.has_ev_key
+            && !self.own
+            && (!self.back_keys.is_empty() || self.mappable || self.gamepad)
+    }
+
+    /// Key presses of this device may be captured for the Key Mapper.
+    pub fn capturable(&self) -> bool {
+        !self.gamepad && !self.own && (!self.relay || self.name == crate::uinput::CEC_KEYBOARD)
     }
 
     /// e.g. `"Escape, Backspace"`.
@@ -259,6 +278,10 @@ pub fn device_info(
         gamepad: has_key(&keys, crate::gamepad::BTN_SOUTH)
             || has_key(&keys, crate::gamepad::BTN_TRIGGER),
         own: crate::cursor::is_own_device(name.trim()),
+        mappable: crate::key_mapper::KEYS
+            .iter()
+            .any(|k| has_key(&keys, k.code)),
+        relay: name.trim().starts_with("CatosTV "),
     }
 }
 
@@ -327,6 +350,15 @@ pub enum DeviceMsg {
         code: u16,
         value: i32,
     },
+    /// Key Mapper capture: a key went down (not a repeat). `code` is a key
+    /// the Key Mapper can map, or [`crate::key_mapper::INELIGIBLE`] for any
+    /// other key. Only sent while capture is on, never for the prompt's
+    /// own keys (arrows, OK, Back) or for controllers and CatosTV's own
+    /// virtual keyboards.
+    Captured {
+        device: String,
+        code: u16,
+    },
     /// Mouse mode: a controller stick (`ABS_X`, `ABS_Y`, `ABS_RX`,
     /// `ABS_RY`) at -1..=1.
     Axis {
@@ -369,6 +401,8 @@ pub struct Watcher {
     open_failed: HashSet<String>,
     /// Mouse mode: readers send raw keys and stick positions.
     raw: Arc<AtomicBool>,
+    /// Key Mapper capture: readers send [`DeviceMsg::Captured`].
+    capture: Arc<AtomicBool>,
     /// The open devices (shared with their reader threads), for holding
     /// them in mouse mode, and whether each is a controller.
     files: HashMap<String, (Arc<File>, bool)>,
@@ -396,6 +430,7 @@ impl Watcher {
             active: HashSet::new(),
             open_failed: HashSet::new(),
             raw: Arc::new(AtomicBool::new(false)),
+            capture: Arc::new(AtomicBool::new(false)),
             files: HashMap::new(),
         }
     }
@@ -403,6 +438,13 @@ impl Watcher {
     /// Mouse mode on or off for the readers (see [`DeviceMsg::Raw`]).
     pub fn set_raw(&self, on: bool) {
         self.raw.store(on, Ordering::SeqCst);
+    }
+
+    /// Key Mapper capture on or off for the readers (see
+    /// [`DeviceMsg::Captured`]). Nothing is held: the keys still reach the
+    /// compositor and the shell as always.
+    pub fn set_capture(&self, on: bool) {
+        self.capture.store(on, Ordering::SeqCst);
     }
 
     /// The keyboards and remotes being read (not controllers).
@@ -506,17 +548,21 @@ impl Watcher {
     fn start(&mut self, dev: &DeviceInfo) -> std::io::Result<()> {
         // Read-only, not grabbed: apps keep receiving every key.
         let file = Arc::new(File::open(&dev.path)?);
-        let tx = self.tx.clone();
-        let id = dev.id.clone();
-        let epoch = self.epoch;
-        let gamepad = dev.gamepad;
-        let backspace_is_back = dev.backspace_is_back;
-        let raw = self.raw.clone();
+        let ctx = Reader {
+            id: dev.id.clone(),
+            gamepad: dev.gamepad,
+            backspace_is_back: dev.backspace_is_back,
+            capturable: dev.capturable(),
+            epoch: self.epoch,
+            raw: self.raw.clone(),
+            capture: self.capture.clone(),
+            tx: self.tx.clone(),
+        };
         let reader = file.clone();
         thread::Builder::new()
-            .name(format!("inputd-{id}"))
-            .spawn(move || read_device(reader, id, gamepad, backspace_is_back, epoch, raw, tx))?;
-        self.files.insert(dev.id.clone(), (file, gamepad));
+            .name(format!("inputd-{}", dev.id))
+            .spawn(move || read_device(reader, ctx))?;
+        self.files.insert(dev.id.clone(), (file, dev.gamepad));
         Ok(())
     }
 
@@ -560,17 +606,51 @@ fn abs_range(file: &File, abs: u16) -> Option<(i32, i32)> {
 const ABS_RX: u16 = 0x03;
 const ABS_RY: u16 = 0x04;
 
-/// Reader thread body: blocking reads until error/EOF.
-fn read_device(
-    file: Arc<File>,
+/// What a reader thread knows about its device and the watcher.
+struct Reader {
     id: String,
     gamepad: bool,
     backspace_is_back: bool,
+    /// See [`DeviceInfo::capturable`].
+    capturable: bool,
     epoch: Instant,
     raw: Arc<AtomicBool>,
+    capture: Arc<AtomicBool>,
     tx: Sender<DeviceMsg>,
-) {
+}
+
+/// The Key Mapper capture message for a raw event, if any: only a key
+/// going down (value 1; repeats are 2), and only the code of a key that
+/// can be mapped.
+fn captured(ev: &RawEvent, device: &str) -> Option<DeviceMsg> {
+    use crate::key_mapper::{CaptureKey, INELIGIBLE, capture_key};
+    if ev.ev_type != EV_KEY || ev.value != 1 {
+        return None;
+    }
+    let code = match capture_key(ev.code) {
+        CaptureKey::Mappable(code) => code,
+        CaptureKey::Ineligible => INELIGIBLE,
+        CaptureKey::Ignored => return None,
+    };
+    Some(DeviceMsg::Captured {
+        device: device.to_string(),
+        code,
+    })
+}
+
+/// Reader thread body: blocking reads until error/EOF.
+fn read_device(file: Arc<File>, ctx: Reader) {
     use crate::gamepad::{ABS_X, ABS_Y, EV_ABS, PadEvent, stick_dir};
+    let Reader {
+        id,
+        gamepad,
+        backspace_is_back,
+        capturable,
+        epoch,
+        raw,
+        capture,
+        tx,
+    } = ctx;
     let mut buf = [0u8; EVENT_SIZE * 64];
     // Left stick (or a D-pad reported as one): its range, last direction.
     let ranges = if gamepad {
@@ -590,7 +670,16 @@ fn read_device(
             Ok(n) => {
                 let time = epoch.elapsed().as_secs_f64();
                 let mouse = raw.load(Ordering::Relaxed);
+                let capturing = capturable && capture.load(Ordering::Relaxed);
                 for ev in parse_events(&buf[..n]) {
+                    // Key Mapper capture comes on top: the key still goes
+                    // its usual way below.
+                    if capturing
+                        && let Some(msg) = captured(&ev, &id)
+                        && tx.send(msg).is_err()
+                    {
+                        return;
+                    }
                     // Mouse mode: stick positions as they are.
                     if mouse && gamepad && ev.ev_type == EV_ABS {
                         let range = match ev.code {
@@ -756,6 +845,76 @@ mod tests {
             &words.join(" "),
         );
         assert!(pad.gamepad && pad.is_interesting());
+        assert!(!pad.capturable());
+        assert!(kbd.capturable() && !kbd.relay && kbd.mappable);
+        // A remote's media-key device without Back: KEY_PROG1 (148) only.
+        let p = PathBuf::from("/dev/input/event6");
+        let media = device_info("event6", p.clone(), "Remote media", "3", "100000 0 0");
+        assert!(media.back_keys.is_empty() && media.mappable);
+        assert!(media.is_interesting() && media.capturable());
+        // CatosTV's own virtual keyboards: read, never captured.
+        let cec = device_info("event7", p, "CatosTV remote", "3", REMOTE_KEYS);
+        assert!(cec.relay && cec.is_interesting() && !cec.capturable());
+        assert!(!power.mappable, "the power key is not mappable");
+    }
+
+    #[test]
+    fn capture_sends_fresh_presses_and_only_mappable_codes() {
+        let (root, dev, sys) = fixture("capture");
+        let mut data = Vec::new();
+        for e in [
+            ev(EV_KEY, 148, 1), // Program 1
+            ev(EV_KEY, 148, 2), // its repeat: nothing
+            ev(EV_KEY, 148, 0),
+            ev(EV_KEY, 30, 1), // 'a': only "not mappable"
+            ev(EV_KEY, 30, 0),
+            ev(EV_KEY, 103, 1), // Up: the prompt's own
+            ev(EV_KEY, KEY_ESC, 1),
+            ev(EV_KEY, 0x110, 1), // a mouse button
+            ev(4, 4, 0x70052),    // EV_MSC
+            ev(EV_KEY, 183, 1),   // F13: not mappable
+            ev(EV_KEY, 148, 1),   // a second press
+        ] {
+            data.extend_from_slice(&encode_event(&e));
+        }
+        add_device(
+            &dev,
+            &sys,
+            "event3",
+            "Keyboard",
+            AT_KBD_EV,
+            AT_KBD_KEYS,
+            &data,
+        );
+        let relay: Vec<u8> = encode_event(&ev(EV_KEY, 148, 1)).to_vec();
+        add_device(
+            &dev,
+            &sys,
+            "event4",
+            "CatosTV remote",
+            "3",
+            REMOTE_KEYS,
+            &relay,
+        );
+        let mut w = Watcher::new(&dev, &sys);
+        w.set_capture(true);
+        assert_eq!(w.rescan().len(), 2);
+        let mut captured = Vec::new();
+        let mut gone = 0;
+        while gone < 2 {
+            match w.recv_timeout(Duration::from_secs(5)) {
+                Some(DeviceMsg::Captured { device, code }) => captured.push((device, code)),
+                Some(DeviceMsg::Gone { .. }) => gone += 1,
+                Some(_) => {}
+                None => panic!("timed out"),
+            }
+        }
+        let expect: Vec<(String, u16)> = [148, 0, 0, 148]
+            .into_iter()
+            .map(|c| ("event3".to_string(), c))
+            .collect();
+        assert_eq!(captured, expect);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -985,6 +1144,7 @@ mod tests {
                     code,
                     value,
                 } => format!("{device} axis {code} {value}"),
+                DeviceMsg::Captured { device, code } => format!("{device} captured {code}"),
             })
             .collect();
         assert_eq!(

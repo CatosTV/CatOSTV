@@ -1407,9 +1407,9 @@ fn controller_settings_effects() {
     f.sys.controllers = vec!["8BitDo Pro 2".into()];
     let mut s = Shell::new();
     open_settings(&mut s, &f, Category::Keys);
-    // Pair (first) → the controller's layout → Use controllers.
+    // Pair → Key Mapper → the controller's layout → Use controllers.
     assert_eq!(
-        press(&mut s, &f, &[Down, Ok, Right]),
+        press(&mut s, &f, &[Down, Down, Ok, Right]),
         vec![Effect::SetPadLayout {
             device: "8BitDo Pro 2".into(),
             nintendo: true
@@ -2331,5 +2331,213 @@ fn home_players_scroll_resume_by_source_and_keep_selection_when_list_changes() {
         s.clamp(&f.ctx());
         assert_eq!(s.home_player, None);
         assert!(!s.home_now_playing);
+    }
+}
+
+mod key_mapper_flow {
+    use super::*;
+    use crate::key_mapper::{Action as Mapped, key_name};
+
+    fn supported() -> Vec<u16> {
+        (0..=0x2ffu16).filter(|&c| key_name(c).is_some()).collect()
+    }
+
+    fn unsupported() -> u16 {
+        (0..=0x2ffu16).find(|&c| key_name(c).is_none()).unwrap()
+    }
+
+    /// Settings → Navigation & controllers, focus on Key Mapper, OK.
+    fn open(s: &mut Shell, f: &Fixture) -> Vec<Effect> {
+        s.page = Page::Settings;
+        s.settings_cat = Category::ALL
+            .iter()
+            .position(|&c| c == Category::Keys)
+            .unwrap();
+        s.settings_rows_focus = true;
+        s.settings_row = s
+            .settings_rows(&f.ctx())
+            .iter()
+            .position(|r| r.id == RowId::KeyMapper)
+            .unwrap();
+        press(s, f, &[Action::Ok])
+    }
+
+    fn mapper_step(s: &Shell) -> Option<&KeyStep> {
+        match s.overlay() {
+            Some(Overlay::KeyMapper(step)) => Some(step),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn opens_on_ok_and_back_cancels_with_capture_off() {
+        let f = Fixture::new();
+        let mut s = Shell::new();
+        assert_eq!(open(&mut s, &f), vec![Effect::KeyCapture(true)]);
+        assert_eq!(
+            mapper_step(&s),
+            Some(&KeyStep::Capture { unsupported: false })
+        );
+        assert!(s.key_mapper_open());
+        assert_eq!(
+            press(&mut s, &f, &[Action::Back]),
+            vec![Effect::KeyCapture(false)]
+        );
+        assert!(!s.key_mapper_open());
+        assert_eq!(s.page, Page::Settings, "Back closes only the mapper");
+        // OK is the Cancel button.
+        open(&mut s, &f);
+        assert_eq!(
+            press(&mut s, &f, &[Action::Ok]),
+            vec![Effect::KeyCapture(false)]
+        );
+        assert!(s.overlay().is_none());
+    }
+
+    #[test]
+    fn unsupported_key_says_so_and_keeps_waiting() {
+        let f = Fixture::new();
+        let mut s = Shell::new();
+        open(&mut s, &f);
+        assert!(s.on_key_captured(unsupported(), &f.ctx()).is_empty());
+        assert_eq!(
+            mapper_step(&s),
+            Some(&KeyStep::Capture { unsupported: true })
+        );
+    }
+
+    #[test]
+    fn new_key_picks_an_action_and_main_saves_it() {
+        let f = Fixture::new();
+        let mut s = Shell::new();
+        let code = supported()[0];
+        open(&mut s, &f);
+        assert_eq!(
+            s.on_key_captured(code, &f.ctx()),
+            vec![Effect::KeyCapture(false)]
+        );
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 0 }));
+        assert_eq!(
+            s.overlay_len(s.overlay().unwrap(), &f.ctx()),
+            4,
+            "no Remove"
+        );
+        // A late press while the list shows is dropped.
+        assert!(s.on_key_captured(code, &f.ctx()).is_empty());
+        assert_eq!(
+            press(&mut s, &f, &[Action::Down, Action::Ok]),
+            vec![Effect::SaveKeyMapping(code, Some(Mapped::Home))]
+        );
+        assert!(!s.key_mapper_open());
+    }
+
+    #[test]
+    fn open_app_lists_visible_apps_and_stores_the_id() {
+        let mut f = Fixture::new();
+        f.prefs.hidden_apps = vec!["jellyfin".into()];
+        f.apps[2].installed = false;
+        let mut s = Shell::new();
+        let code = supported()[0];
+        open(&mut s, &f);
+        s.on_key_captured(code, &f.ctx());
+        press(
+            &mut s,
+            &f,
+            &[Action::Down, Action::Down, Action::Down, Action::Ok],
+        );
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Apps { code, index: 0 }));
+        let names: Vec<&str> = key_mapper_apps(&f.ctx())
+            .iter()
+            .map(|a| a.entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["YouTube", "Spotify", "Moonlight", "Firefox"]);
+        // Back returns to the actions, on Open app.
+        press(&mut s, &f, &[Action::Back]);
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 3 }));
+        assert_eq!(
+            press(&mut s, &f, &[Action::Ok, Action::Down, Action::Ok]),
+            vec![Effect::SaveKeyMapping(
+                code,
+                Some(Mapped::App("spotify".into()))
+            )]
+        );
+    }
+
+    #[test]
+    fn mapped_key_needs_three_more_presses_then_can_be_removed() {
+        let mut f = Fixture::new();
+        let (code, other) = (supported()[0], supported()[1]);
+        f.prefs.key_map.insert(code, Mapped::Back);
+        let mut s = Shell::new();
+        open(&mut s, &f);
+        // Its confirmation gets a fresh capture window.
+        assert_eq!(
+            s.on_key_captured(code, &f.ctx()),
+            vec![Effect::KeyCapture(true)]
+        );
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Confirm { code, left: 3 }));
+        // Other keys are ignored.
+        assert!(s.on_key_captured(other, &f.ctx()).is_empty());
+        assert!(s.on_key_captured(unsupported(), &f.ctx()).is_empty());
+        s.on_key_captured(code, &f.ctx());
+        s.on_key_captured(code, &f.ctx());
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Confirm { code, left: 1 }));
+        assert_eq!(
+            s.on_key_captured(code, &f.ctx()),
+            vec![Effect::KeyCapture(false)]
+        );
+        // On its current action, with Remove at the end.
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 2 }));
+        assert_eq!(s.overlay_len(s.overlay().unwrap(), &f.ctx()), 5);
+        assert!(
+            press(&mut s, &f, &[Action::Ok]).is_empty(),
+            "the same action again changes nothing"
+        );
+        open(&mut s, &f);
+        for _ in 0..4 {
+            s.on_key_captured(code, &f.ctx());
+        }
+        assert_eq!(
+            press(&mut s, &f, &[Action::Down, Action::Down, Action::Ok]),
+            vec![Effect::SaveKeyMapping(code, None)]
+        );
+    }
+
+    #[test]
+    fn timeout_home_and_panels_stop_capture() {
+        let f = Fixture::new();
+        let mut s = Shell::new();
+        open(&mut s, &f);
+        assert_eq!(
+            s.on_key_capture_timeout(),
+            vec![
+                Effect::Toast("No key pressed".into()),
+                Effect::KeyCapture(false)
+            ]
+        );
+        assert!(!s.key_mapper_open());
+        // A stale timeout does nothing.
+        assert!(s.on_key_capture_timeout().is_empty());
+        open(&mut s, &f);
+        assert_eq!(
+            press(&mut s, &f, &[Action::Home]),
+            vec![Effect::KeyCapture(false)]
+        );
+        assert!(!s.key_mapper_open());
+        // Quick settings over it: capture off, and on again after.
+        open(&mut s, &f);
+        assert_eq!(
+            press(&mut s, &f, &[Action::Quick]),
+            vec![Effect::KeyCapture(false)]
+        );
+        assert!(s.key_mapper_open(), "still open under the panel");
+        assert_eq!(
+            press(&mut s, &f, &[Action::Back]),
+            vec![Effect::KeyCapture(true)]
+        );
+        assert_eq!(
+            s.handle_ipc(ShellCommand::Settings),
+            vec![Effect::KeyCapture(false)]
+        );
     }
 }

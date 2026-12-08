@@ -11,6 +11,11 @@
 //! `volume-up`, `volume-down` and `mute` go to the shell, which shows its
 //! volume panel (over apps too). Without a shell they are handled here:
 //! `wpctl`, and the level as a notification drawn by mako.
+//!
+//! `mapped-key <code>` is what the Key Mapper's labwc bindings run
+//! (`catostv_core::key_mapper`): it tells the shell that key was pressed,
+//! and the shell does what the key is mapped to. Only codes of keys that
+//! can be mapped are accepted.
 
 use catostv_core::audio;
 use catostv_core::ipc::{self, ShellCommand};
@@ -79,7 +84,24 @@ fn main() {
     if matches!(arg.as_str(), "-h" | "--help" | "help") {
         println!("{}", ShellCommand::usage());
         println!("raise <window>  bring that window to the front");
+        println!("mapped-key <code>  a Key Mapper key was pressed (run by labwc)");
         println!("socket: {}", ipc::socket_path().display());
+        return;
+    }
+    if arg == "mapped-key" {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        let cmd = match rest.as_slice() {
+            [code] => ShellCommand::mapped_key(code),
+            _ => None,
+        };
+        let Some(cmd) = cmd else {
+            eprintln!("usage: catostv-ctl mapped-key <code of a key the Key Mapper can map>");
+            std::process::exit(2);
+        };
+        if let Err(e) = ipc::send(cmd) {
+            eprintln!("catostv-ctl: {e}");
+            std::process::exit(1);
+        }
         return;
     }
     if arg == "raise" {
@@ -94,7 +116,9 @@ fn main() {
         }
         std::process::exit(1);
     }
-    let Some(cmd) = ShellCommand::parse(&arg) else {
+    // A key code only comes through `mapped-key` above; `key-captured` is
+    // catostv-inputd's alone.
+    let Some(cmd) = ShellCommand::parse(&arg).filter(|c| !c.has_code()) else {
         eprintln!("{}", ShellCommand::usage());
         std::process::exit(2);
     };

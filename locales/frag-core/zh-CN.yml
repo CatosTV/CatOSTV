@@ -139,6 +139,14 @@
 "Not in range": "不在范围内"
 "Not paired": "未配对"
 
+# ---- Key Mapper（settings.rs Keys 页 / shell.rs KeyChoice、提示）----
+"Key Mapper": "按键映射"
+"Quick Settings": "快捷设置"
+"Open app": "打开应用"
+"Remove mapping": "移除映射"
+"No key pressed": "未按下任何键"
+"Mapping unchanged": "映射未更改"
+
 # ---- Navigation & controllers（settings.rs Keys 页）----
 "Pair a controller or remote": "配对手柄或遥控器"
 "Use controllers in CatosTV": "在 CatosTV 中使用手柄"
