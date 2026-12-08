@@ -60,11 +60,13 @@ pub mod apps;
 pub mod lifecycle;
 
 pub mod android;
+pub mod catos_apps;
 pub mod cattube;
 pub mod debug;
 pub mod desktop;
 pub mod files;
 pub mod fin;
+pub mod first_party;
 pub mod flatpak;
 pub mod icon_theme;
 pub mod jellyfin;

@@ -30,7 +30,9 @@
 
 use crate::android;
 use crate::bluetooth::Device;
+use crate::catos_apps::{self, App as CatosApp};
 use crate::display::{self, Mode};
+use crate::first_party;
 use crate::flatpak;
 use crate::input::Action;
 use crate::installer::Scan;
@@ -459,6 +461,7 @@ impl BtOption {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreCat {
     Featured,
+    CatosApps,
     Watch,
     Listen,
     Play,
@@ -471,8 +474,9 @@ pub enum StoreCat {
     Search,
 }
 
-pub const STORE_CATS: [StoreCat; 10] = [
+pub const STORE_CATS: [StoreCat; 11] = [
     StoreCat::Featured,
+    StoreCat::CatosApps,
     StoreCat::Watch,
     StoreCat::Listen,
     StoreCat::Play,
@@ -488,6 +492,7 @@ impl StoreCat {
     pub fn label(self) -> &'static str {
         match self {
             Self::Featured => "Featured",
+            Self::CatosApps => "CatosTV Apps",
             Self::Watch => "Watch",
             Self::Listen => "Listen",
             Self::Play => "Play",
@@ -503,6 +508,7 @@ impl StoreCat {
     pub fn icon(self) -> &'static str {
         match self {
             Self::Featured => "spark",
+            Self::CatosApps => "apps",
             Self::Watch => "play",
             Self::Listen => "music",
             Self::Play => "game",
@@ -521,6 +527,7 @@ pub enum StoreUpdateItem {
     Check,
     Install,
     App(usize),
+    CatosApp(CatosApp),
 }
 
 /// Appstream details for the full-screen Store page.
@@ -548,6 +555,109 @@ impl StoreItem {
             blurb: c.blurb.into(),
         }
     }
+
+    fn from_catos_app(app: CatosApp) -> Self {
+        Self {
+            id: app.storefront_id().into(),
+            name: app.name().into(),
+            blurb: app.blurb().into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CatosStore {
+    pub packages: Vec<first_party::PackageUpdate>,
+    pub checking: bool,
+    pub check_failed: bool,
+    pub installing: Option<first_party::App>,
+    pub bundled_cattube: Option<(String, catos_apps::Version)>,
+}
+
+impl CatosStore {
+    pub fn package(&self, app: CatosApp) -> Option<&first_party::PackageUpdate> {
+        let package = app.package()?;
+        self.packages.iter().find(|info| info.app == package)
+    }
+
+    pub fn bundled_version(&self, entry: &crate::apps::AppEntry) -> Option<catos_apps::Version> {
+        let (program, version) = self.bundled_cattube.as_ref()?;
+        (entry.program() == *program).then_some(*version)
+    }
+
+    pub fn has_update(&self, app: CatosApp, ctx: &ShellContext) -> bool {
+        let Some(package) = self.package(app) else {
+            return false;
+        };
+        if package.installed.is_some() {
+            return package.update_available;
+        }
+        app == CatosApp::CatTube
+            && self.bundled_cattube_order(package, ctx) == Some(std::cmp::Ordering::Less)
+    }
+
+    fn bundled_cattube_order(
+        &self,
+        package: &first_party::PackageUpdate,
+        ctx: &ShellContext,
+    ) -> Option<std::cmp::Ordering> {
+        // Before pacman registration the bundled binary has only an upstream
+        // version. A package revision alone is not an upgrade to that binary.
+        let (available, _) = package.available.split_once('-')?;
+        let available = catos_apps::Version::parse(available)?;
+        let installed = self.bundled_version(catos_entry(CatosApp::CatTube, ctx)?)?;
+        Some(installed.cmp(&available))
+    }
+}
+
+pub fn catos_entry<'a>(app: CatosApp, ctx: &'a ShellContext) -> Option<&'a crate::apps::AppEntry> {
+    ctx.apps
+        .iter()
+        .find(|view| view.installed && app.matches_entry(&view.entry))
+        .map(|view| &view.entry)
+}
+
+fn catos_visible(app: CatosApp, ctx: &ShellContext) -> bool {
+    !ctx.prefs.hidden_apps.iter().any(|id| id == app.id())
+        && !ctx
+            .sys
+            .hidden_apps
+            .iter()
+            .any(|view| app.matches_entry(&view.entry))
+        && (app.repository().is_some() || catos_entry(app, ctx).is_some())
+}
+
+fn catos_actions(store: &CatosStore, app: CatosApp, ctx: &ShellContext) -> Vec<StoreAction> {
+    if !catos_visible(app, ctx) {
+        return vec![];
+    }
+    let mut actions = Vec::new();
+    if app == CatosApp::Catfyn || catos_entry(app, ctx).is_some() {
+        actions.push(StoreAction::Open);
+    }
+    if app.repository().is_some() {
+        actions.push(StoreAction::CopyRepository);
+    }
+    if ctx.sys.appliance
+        && !store.checking
+        && store.installing.is_none()
+        && let Some(package) = store.package(app)
+    {
+        if store.has_update(app, ctx) {
+            actions.push(StoreAction::UpdateCatos);
+        } else if package.installed.is_none()
+            && (app != CatosApp::CatTube
+                || store.bundled_cattube_order(package, ctx) != Some(std::cmp::Ordering::Greater))
+        {
+            let action = match app {
+                CatosApp::Catfyn => StoreAction::InstallStandalone,
+                CatosApp::CatTube if catos_entry(app, ctx).is_some() => StoreAction::InstallPackage,
+                _ => StoreAction::Install,
+            };
+            actions.push(action);
+        }
+    }
+    actions
 }
 
 /// A running store transaction.
@@ -587,6 +697,10 @@ pub enum StoreAction {
     Install,
     Open,
     Remove,
+    InstallPackage,
+    InstallStandalone,
+    UpdateCatos,
+    CopyRepository,
 }
 
 impl StoreAction {
@@ -595,6 +709,10 @@ impl StoreAction {
             Self::Install => "Install",
             Self::Open => "Open",
             Self::Remove => "Remove",
+            Self::InstallPackage => "Install package",
+            Self::InstallStandalone => "Install standalone",
+            Self::UpdateCatos => "Update",
+            Self::CopyRepository => "Copy link",
         }
     }
 }
@@ -1206,6 +1324,9 @@ pub enum Effect {
     StoreUninstall(String),
     /// Launch the installed Flatpak `id`.
     StoreOpen(String),
+    OpenCatosApp(CatosApp),
+    InstallCatosApp(first_party::App),
+    CopyCatosRepository(CatosApp),
     CheckAppUpdates,
     UpdateApps,
     /// Load appstream details (and screenshots) for the Store page.
@@ -1248,6 +1369,7 @@ pub struct Shell {
     pub store_jobs: Vec<(String, StoreJob)>,
     /// Downloads section: what this session installed / removed.
     pub store_log: Vec<StoreLogEntry>,
+    pub catos_store: CatosStore,
     pub settings_cat: usize,
     pub settings_row: usize,
     pub settings_rows_focus: bool,
@@ -1382,6 +1504,7 @@ impl Shell {
             store_results: Scan::Idle,
             store_jobs: Vec::new(),
             store_log: Vec::new(),
+            catos_store: CatosStore::default(),
             settings_cat: 0,
             settings_row: 0,
             settings_rows_focus: false,
@@ -1649,6 +1772,9 @@ impl Shell {
 
     /// Buttons of the store page for `item` (install log considered).
     pub fn actions_for(&self, item: &StoreItem, ctx: &ShellContext) -> Vec<StoreAction> {
+        if let Some(app) = CatosApp::from_storefront_id(&item.id) {
+            return catos_actions(&self.catos_store, app, ctx);
+        }
         store_actions_installed(&self.store_jobs, item, self.store_installed(ctx, &item.id))
     }
 
@@ -1665,6 +1791,11 @@ impl Shell {
             StoreCat::Featured => flatpak::CURATED
                 .iter()
                 .map(StoreItem::from_curated)
+                .collect(),
+            StoreCat::CatosApps => CatosApp::ALL
+                .into_iter()
+                .filter(|app| catos_visible(*app, ctx))
+                .map(StoreItem::from_catos_app)
                 .collect(),
             StoreCat::Downloads => self.store_log.iter().map(|e| e.item.clone()).collect(),
             StoreCat::Installed => ctx
@@ -1687,16 +1818,26 @@ impl Shell {
     }
 
     pub fn store_update_items(&self, ctx: &ShellContext) -> Vec<StoreUpdateItem> {
-        if !ctx.sys.flatpak_available {
-            return Vec::new();
+        if !ctx.sys.flatpak_available && !ctx.sys.appliance {
+            return vec![];
         }
         let apps = ctx.sys.updates.app_updates();
         let mut items = vec![StoreUpdateItem::Check];
-        if !apps.is_empty() {
+        if ctx.sys.flatpak_available && !apps.is_empty() {
             items.push(StoreUpdateItem::Install);
             items.extend((0..apps.len()).map(StoreUpdateItem::App));
         }
+        items.extend(self.catos_updates(ctx).map(StoreUpdateItem::CatosApp));
         items
+    }
+
+    pub fn catos_updates<'a>(
+        &'a self,
+        ctx: &'a ShellContext,
+    ) -> impl Iterator<Item = CatosApp> + 'a {
+        CatosApp::ALL
+            .into_iter()
+            .filter(|app| catos_visible(*app, ctx) && self.catos_store.has_update(*app, ctx))
     }
 
     fn store_len(&self, ctx: &ShellContext) -> usize {
@@ -2609,8 +2750,13 @@ impl Shell {
     /// The full-screen Store page for `item`; its details load in the
     /// background ([`Effect::StoreDetails`]).
     fn open_store_app(&mut self, item: StoreItem) -> Vec<Effect> {
+        let native = CatosApp::from_storefront_id(&item.id).is_some();
         let id = item.id.clone();
         self.overlays.push(Overlay::StoreApp { item, index: 0 });
+        if native {
+            self.store_details = None;
+            return vec![];
+        }
         self.store_details = Some((id.clone(), Details::Loading));
         vec![Effect::StoreDetails(id)]
     }
@@ -2677,7 +2823,12 @@ impl Shell {
                 Action::Ok | Action::OkLong => {
                     let u = &ctx.sys.updates;
                     match self.store_update_items(ctx).get(self.store_index) {
-                        Some(StoreUpdateItem::Check) if !u.apps_checking && !u.apps_installing => {
+                        Some(StoreUpdateItem::Check)
+                            if !u.apps_checking
+                                && !u.apps_installing
+                                && !self.catos_store.checking
+                                && self.catos_store.installing.is_none() =>
+                        {
                             return vec![Effect::CheckAppUpdates];
                         }
                         Some(StoreUpdateItem::Install)
@@ -2692,6 +2843,9 @@ impl Shell {
                                 app: *app,
                                 index: 0,
                             })
+                        }
+                        Some(StoreUpdateItem::CatosApp(app)) => {
+                            return self.open_store_app(StoreItem::from_catos_app(*app));
                         }
                         _ => {}
                     }
@@ -3832,6 +3986,37 @@ impl Shell {
                 }
             }
             Overlay::StoreApp { item, index } => {
+                if let Some(app) = CatosApp::from_storefront_id(&item.id) {
+                    let acts = catos_actions(&self.catos_store, app, ctx);
+                    match action {
+                        Action::Left => *index = index.saturating_sub(1),
+                        Action::Right => *index = step(*index, 1, acts.len()),
+                        Action::Ok | Action::OkLong => match acts.get(*index) {
+                            Some(StoreAction::Open) => {
+                                self.overlays.pop();
+                                return vec![Effect::OpenCatosApp(app)];
+                            }
+                            Some(StoreAction::CopyRepository) => {
+                                return vec![Effect::CopyCatosRepository(app)];
+                            }
+                            Some(
+                                StoreAction::Install
+                                | StoreAction::InstallPackage
+                                | StoreAction::InstallStandalone
+                                | StoreAction::UpdateCatos,
+                            ) => {
+                                return app
+                                    .package()
+                                    .map(Effect::InstallCatosApp)
+                                    .into_iter()
+                                    .collect();
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                    return vec![];
+                }
                 // Buttons in one row, screenshots in a row below them.
                 let installed = installed_per_log(&self.store_log, ctx, &item.id);
                 let acts = store_actions_installed(&self.store_jobs, item, installed);
@@ -3881,6 +4066,7 @@ impl Shell {
                                 );
                                 vec![Effect::StoreUninstall(id)]
                             }
+                            _ => vec![],
                         };
                     }
                     _ => {}
@@ -4323,6 +4509,9 @@ impl Shell {
     /// Is `id` installed, counting installs that finished before the
     /// system list caught up (and removals that did)?
     pub fn store_installed(&self, ctx: &ShellContext, id: &str) -> bool {
+        if let Some(app) = CatosApp::from_storefront_id(id) {
+            return app == CatosApp::Catfyn || catos_entry(app, ctx).is_some();
+        }
         installed_per_log(&self.store_log, ctx, id)
     }
 

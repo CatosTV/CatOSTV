@@ -211,7 +211,7 @@ impl AppManager {
         {
             t.superseded = true;
         }
-        let argv = app.argv()?;
+        let argv = app.launch_argv()?;
         if crate::process::find_executable(&argv[0]).is_none() {
             return Err(Error::msg(format!("{} is not installed", app.name)));
         }

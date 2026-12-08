@@ -74,12 +74,20 @@ impl AppEntry {
         Ok(argv)
     }
 
-    /// True when the program in `command` exists on `$PATH`.
+    pub(crate) fn launch_argv(&self) -> Result<Vec<String>> {
+        let mut argv = self.argv()?;
+        if self.source == AppSource::Configured && argv[0] == crate::cattube::BINARY {
+            argv[0] = crate::cattube::program().into();
+        }
+        Ok(argv)
+    }
+
+    /// True when the program in `command` exists.
     pub fn is_installed(&self) -> bool {
         if self.is_builtin() {
             return true;
         }
-        self.argv()
+        self.launch_argv()
             .ok()
             .and_then(|a| crate::process::find_executable(&a[0]))
             .is_some()

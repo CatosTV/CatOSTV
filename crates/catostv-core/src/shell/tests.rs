@@ -85,6 +85,106 @@ fn press(s: &mut Shell, f: &Fixture, actions: &[Action]) -> Vec<Effect> {
 }
 
 #[test]
+fn store_catos_apps_have_native_actions_without_flatpak() {
+    let mut f = Fixture::new();
+    f.sys.appliance = true;
+    let mut s = Shell::new();
+    s.open_page(Page::Store);
+    assert!(press(&mut s, &f, &[Action::Down, Action::Right, Action::Ok]).is_empty());
+    assert_eq!(s.current_store_cat(), StoreCat::CatosApps);
+    let items = s.store_items(&f.ctx());
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Catfyn", "CatTube"]
+    );
+    assert!(s.store_installed(&f.ctx(), &items[0].id));
+    assert!(!s.store_installed(&f.ctx(), &items[1].id));
+    assert_eq!(
+        press(&mut s, &f, &[Action::Right, Action::Ok]),
+        [Effect::CopyCatosRepository(CatosApp::Catfyn)]
+    );
+    assert_eq!(
+        press(&mut s, &f, &[Action::Left, Action::Ok]),
+        [Effect::OpenCatosApp(CatosApp::Catfyn)]
+    );
+    assert!(press(&mut s, &f, &[Action::Right, Action::Ok]).is_empty());
+    assert_eq!(
+        press(&mut s, &f, &[Action::Ok]),
+        [Effect::CopyCatosRepository(CatosApp::CatTube)]
+    );
+}
+
+#[test]
+fn store_catos_app_package_actions_require_catalog_and_respect_hidden_apps() {
+    let mut f = Fixture::new();
+    f.sys.appliance = true;
+    for app in [CatosApp::CatTube, CatosApp::Catremio] {
+        f.apps.push(AppView {
+            entry: app.local_entry(app.id().into()),
+            installed: true,
+            running: false,
+        });
+    }
+    let mut s = Shell::new();
+    s.open_page(Page::Store);
+    press(&mut s, &f, &[Action::Down]);
+    let items = s.store_items(&f.ctx());
+    assert_eq!(items.len(), 3);
+    assert_eq!(s.actions_for(&items[2], &f.ctx()), [StoreAction::Open]);
+    s.catos_store.bundled_cattube = Some((
+        "cattube".into(),
+        catos_apps::Version::parse("1.0.4").unwrap(),
+    ));
+    s.catos_store.packages.push(first_party::PackageUpdate {
+        app: first_party::App::CatTube,
+        installed: None,
+        available: "1.0.5-1".into(),
+        update_available: false,
+    });
+    assert_eq!(
+        s.catos_updates(&f.ctx()).collect::<Vec<_>>(),
+        [CatosApp::CatTube]
+    );
+    assert_eq!(
+        s.actions_for(&items[1], &f.ctx()),
+        [
+            StoreAction::Open,
+            StoreAction::CopyRepository,
+            StoreAction::UpdateCatos
+        ]
+    );
+    assert_eq!(
+        s.store_update_items(&f.ctx()),
+        [
+            StoreUpdateItem::Check,
+            StoreUpdateItem::CatosApp(CatosApp::CatTube)
+        ]
+    );
+    assert!(s.pointer(Target::StoreItem(1), true, &f.ctx()).is_empty());
+    assert_eq!(
+        s.pointer(Target::Item(2), true, &f.ctx()),
+        [Effect::InstallCatosApp(first_party::App::CatTube)]
+    );
+    s.catos_store.packages[0].available = "1.0.3-1".into();
+    assert_eq!(
+        s.actions_for(&items[1], &f.ctx()),
+        [StoreAction::Open, StoreAction::CopyRepository]
+    );
+    s.catos_store.packages[0].available = "1.0.4-2".into();
+    assert_eq!(
+        s.actions_for(&items[1], &f.ctx())[2],
+        StoreAction::InstallPackage
+    );
+    f.prefs.hidden_apps = vec!["cattube".into(), "catremio".into()];
+    assert_eq!(s.store_items(&f.ctx()).len(), 1);
+    assert!(s.actions_for(&items[1], &f.ctx()).is_empty());
+    assert!(s.actions_for(&items[2], &f.ctx()).is_empty());
+}
+
+#[test]
 fn store_updates_remote_and_pointer_navigation_keep_notes_and_actions_in_store() {
     let mut f = Fixture::new();
     f.sys.flatpak_available = true;

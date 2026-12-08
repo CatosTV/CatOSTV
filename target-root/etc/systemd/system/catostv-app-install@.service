@@ -1,0 +1,18 @@
+# CatosTV: install or update one of CatosTV's own apps from the CatosTV app
+# repository. The instance is the app (cattube or catfyn); the script maps
+# it to a fixed package and refuses anything else. Started by the shell as
+#   systemctl --no-ask-password start catostv-app-install@cattube.service
+# which /etc/polkit-1/rules.d/53-catostv-apps.rules allows for the active
+# local `catostv` session (verb "start" only).
+
+[Unit]
+Description=CatosTV: install the %i app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/catostv/app-install %i
+TimeoutStartSec=30min
+Nice=10
+PrivateTmp=yes

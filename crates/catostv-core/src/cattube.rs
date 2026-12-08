@@ -19,8 +19,17 @@ pub const ROW: &str = "From your subscriptions";
 pub const VIDEO: &str = "YouTube";
 pub const BUTTON: &str = "YouTubeHome";
 
+pub fn program() -> &'static str {
+    let managed = crate::first_party::App::CatTube.launcher();
+    if crate::process::find_executable(managed).is_some() {
+        managed
+    } else {
+        BINARY
+    }
+}
+
 pub fn feed_cmd() -> Cmd {
-    Cmd::new(BINARY)
+    Cmd::new(program())
         .args(["--feed", "subscriptions"])
         .timeout(Duration::from_secs(45))
 }

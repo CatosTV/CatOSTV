@@ -1,0 +1,15 @@
+// CatosTV: let the TV account START the app install unit for CatTube or
+// Catfyn, nothing else. The instance name is the only input; the unit's
+// fixed root script maps it to a package and runs pacman with
+// /etc/catostv/apps-pacman.conf (the CatosTV app repository only).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        (/^catostv-app-install@(cattube|catfyn)\.service$/).test(action.lookup("unit") || "") &&
+        action.lookup("verb") == "start" &&
+        subject.user == "catostv" &&
+        subject.local &&
+        subject.active) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

@@ -18,8 +18,10 @@ use catostv::{catfyn, config, jobs::Jobs, keys, theme};
 use catostv_core::apps::{AppEntry, AppSource};
 use catostv_core::audio::{self, VolumeState};
 use catostv_core::bluetooth::{self, Device};
+use catostv_core::catos_apps::{self, App as CatosApp};
 use catostv_core::display::{self, DisplayPrefs};
 use catostv_core::fin::{self, Fin, FinEffect};
+use catostv_core::first_party;
 use catostv_core::flatpak::{self, InstallPhase, InstallProgress};
 use catostv_core::input::{Action, InputMapper};
 use catostv_core::ipc::{self, ShellCommand};
@@ -89,6 +91,11 @@ enum Msg {
     StoreResults(Result<Vec<StoreItem>, String>),
     StoreJob(String, Option<StoreJob>),
     StoreDone(String, Result<String, String>),
+    CatosAppCheck(
+        Result<Vec<first_party::PackageUpdate>, String>,
+        Option<(String, catos_apps::Version)>,
+    ),
+    CatosAppInstalled(Result<(), String>),
     Apks(Result<Vec<android::FileEntry>, String>),
     /// An Android app was launched: now switch to the app desktop.
     AndroidOpened(String),
@@ -798,6 +805,7 @@ struct ShellApp {
     /// An update finished: restart the interface shortly.
     restart_after_update: Option<Instant>,
     updates_checked_at: Option<Instant>,
+    catos_apps_checked_at: Option<Instant>,
     update_notice: String,
     /// Recents previews: app id → (capture, blurred copy).
     thumbs: HashMap<String, (String, String)>,
@@ -1039,7 +1047,9 @@ fn snapshot(appliance: bool, home: &Path) -> (SystemSnapshot, Vec<AppEntry>) {
         .map(|d| d.name)
         .collect(),
     };
-    (sys, desktop::discover(home))
+    let mut discovered = catos_apps::discover(home);
+    discovered.extend(desktop::discover(home));
+    (sys, discovered)
 }
 
 /// Run a flatpak transaction, streaming progress to the shell.
@@ -1160,6 +1170,7 @@ impl ShellApp {
             shell: Shell::new(),
             restart_after_update: None,
             updates_checked_at: None,
+            catos_apps_checked_at: None,
             update_notice: String::new(),
             kde_named: false,
             thumbs: HashMap::new(),
@@ -2634,6 +2645,11 @@ impl ShellApp {
                 }
             }
             Effect::CheckAppUpdates => {
+                if self.shell.page == Page::Store
+                    && self.shell.current_store_cat() == catostv_core::shell::StoreCat::Updates
+                {
+                    self.check_catos_apps(true);
+                }
                 if self.sys.flatpak_available
                     && !self.sys.updates.apps_checking
                     && !self.sys.updates.apps_installing
@@ -3082,6 +3098,67 @@ impl ShellApp {
                 match entry {
                     Some(e) => self.launch_entry(ctx, &e),
                     None => self.show_toast(ctx, "The app is not ready yet. Try again"),
+                }
+            }
+            Effect::OpenCatosApp(app) => {
+                if self.prefs.hidden_apps.iter().any(|id| id == app.id())
+                    || self
+                        .hidden_apps
+                        .iter()
+                        .any(|entry| app.matches_entry(entry))
+                {
+                    return;
+                }
+                let packaged = app
+                    .package_launcher()
+                    .filter(|p| find_executable(p).is_some());
+                let entry = self
+                    .apps
+                    .iter()
+                    .find(|entry| app.matches_entry(entry) && entry.is_installed())
+                    .cloned();
+                let entry = match (packaged, entry) {
+                    (Some(program), Some(mut entry)) => {
+                        entry.command = program.into();
+                        Some(entry)
+                    }
+                    (Some(program), None) => Some(app.local_entry(program.to_string())),
+                    (None, Some(entry)) => Some(entry),
+                    (None, None) if app == CatosApp::Catfyn => {
+                        Some(app.local_entry(catostv_core::apps::FIN_COMMAND.into()))
+                    }
+                    _ => None,
+                };
+                if let Some(entry) = entry {
+                    self.launch_entry(ctx, &entry);
+                } else {
+                    self.show_toast(ctx, "The app is not ready yet. Try again");
+                }
+            }
+            Effect::InstallCatosApp(app) => {
+                if !self.appliance
+                    || self.shell.catos_store.checking
+                    || self.shell.catos_store.installing.is_some()
+                {
+                    return;
+                }
+                if self.jobs.try_spawn(move || {
+                    Msg::CatosAppInstalled(
+                        SystemRunner
+                            .run_ok(&first_party::install_cmd(app))
+                            .map(|_| ())
+                            .map_err(|e| e.to_string()),
+                    )
+                }) {
+                    self.shell.catos_store.installing = Some(app);
+                } else {
+                    self.show_toast(ctx, "Could not install the app package");
+                }
+            }
+            Effect::CopyCatosRepository(app) => {
+                if let Some(url) = app.repository() {
+                    ctx.copy_text(url.to_string());
+                    self.show_toast(ctx, "Repository link copied");
                 }
             }
             Effect::UpdateApps => {
@@ -3714,7 +3791,7 @@ impl ShellApp {
             .collect();
         // CatTube (YouTube): the newest from the subscriptions, when it is
         // installed and signed in.
-        let cattube = find_executable(catostv_core::cattube::BINARY).is_some();
+        let cattube = find_executable(catostv_core::cattube::program()).is_some();
         if accounts.is_empty() && !cattube {
             self.media.home.clear();
             self.media.home_note = None;
@@ -3813,6 +3890,37 @@ impl ShellApp {
         if let Err(e) = started {
             eprintln!("catostv-shell: store job: {e}");
         }
+    }
+
+    fn check_catos_apps(&mut self, force: bool) {
+        if self.shell.catos_store.checking
+            || self.shell.catos_store.installing.is_some()
+            || (!force
+                && self
+                    .catos_apps_checked_at
+                    .is_some_and(|checked| checked.elapsed() < Duration::from_secs(15 * 60)))
+        {
+            return;
+        }
+        self.catos_apps_checked_at = Some(Instant::now());
+        let appliance = self.appliance;
+        let cattube = self
+            .apps
+            .iter()
+            .find(|entry| CatosApp::CatTube.matches_entry(entry))
+            .cloned();
+        self.shell.catos_store.checking = self.jobs.try_spawn(move || {
+            let mut r = SystemRunner;
+            let bundled = cattube
+                .as_ref()
+                .and_then(|entry| catos_apps::bundled_cattube_version(&mut r, entry));
+            let packages = if appliance {
+                first_party::check(&mut r).map_err(|e| e.to_string())
+            } else {
+                Ok(vec![])
+            };
+            Msg::CatosAppCheck(packages, bundled)
+        });
     }
 
     fn handle_message(&mut self, ctx: &egui::Context, msg: Msg) {
@@ -4257,6 +4365,31 @@ impl ShellApp {
                 self.sys.updates.apps_checking = false;
                 self.sys.updates.apps_check = Some(result);
             }
+            Msg::CatosAppCheck(result, bundled) => {
+                let store = &mut self.shell.catos_store;
+                store.checking = false;
+                store.bundled_cattube = bundled;
+                store.check_failed = result.is_err();
+                store.packages = result.unwrap_or_else(|error| {
+                    eprintln!("catostv-shell: CatosTV app packages: {error}");
+                    vec![]
+                });
+            }
+            Msg::CatosAppInstalled(result) => {
+                self.shell.catos_store.installing = None;
+                match result {
+                    Ok(()) => {
+                        self.shell.catos_store.packages.clear();
+                        self.refresh_soon();
+                        self.show_toast(ctx, "App package installed");
+                        self.check_catos_apps(true);
+                    }
+                    Err(error) => {
+                        eprintln!("catostv-shell: CatosTV app install: {error}");
+                        self.show_toast(ctx, "Could not install the app package");
+                    }
+                }
+            }
             Msg::AppUpdatesDone(result) => {
                 self.sys.updates.apps_installing = false;
                 let text = match result {
@@ -4647,6 +4780,7 @@ impl ShellApp {
         if online(&s) && !online(&self.sys) {
             self.last_media_refresh = None;
             self.updates_checked_at = None;
+            self.catos_apps_checked_at = None;
         }
         let hidden_apps = std::mem::take(&mut self.sys.hidden_apps);
         self.sys = s;
@@ -4882,6 +5016,8 @@ impl ShellApp {
                 || s.wifi_connecting.is_some()
                 || matches!(s.apks, Scan::Busy)))
             || matches!(s.store_results, Scan::Busy)
+            || (s.page == Page::Store
+                && (s.catos_store.checking || s.catos_store.installing.is_some()))
     }
 }
 
@@ -5283,11 +5419,21 @@ impl eframe::App for ShellApp {
         }
         if self.shell.page == Page::Store
             && self.shell.current_store_cat() == catostv_core::shell::StoreCat::Updates
+            && self.sys.flatpak_available
             && self.sys.updates.apps_check.is_none()
             && !self.sys.updates.apps_checking
             && !self.sys.updates.apps_installing
         {
             self.apply(&ctx, Effect::CheckAppUpdates);
+        }
+        if self.shell.page == Page::Store
+            && self.foreground.is_none()
+            && matches!(
+                self.shell.current_store_cat(),
+                catostv_core::shell::StoreCat::CatosApps | catostv_core::shell::StoreCat::Updates
+            )
+        {
+            self.check_catos_apps(false);
         }
         // While an update installs, follow its progress.
         if matches!(

@@ -1,0 +1,146 @@
+#!/usr/bin/python3 -I
+# CatosTV: install or update CatTube or Catfyn from the CatosTV app
+# repository. Run as root by catostv-app-install@<app>.service; the only
+# input is the instance name, looked up in a fixed list. pacman runs with
+# /etc/catostv/apps-pacman.conf only (our repository, signatures required,
+# the system's local database) and a keyring rebuilt here from the release
+# key, so no other key and no Arch mirror is ever involved.
+# Log: journalctl -u catostv-app-install@<app>.
+import fcntl
+import os
+import shutil
+import subprocess
+import sys
+
+CONF = "/etc/catostv/apps-pacman.conf"
+KEYRING = "/usr/share/catostv/updates.gpg"
+FINGERPRINT = "4E67D22A40500E2644B5A4EA8F68833C4913F919"
+GPGDIR = "/var/lib/catostv/apps/gnupg"
+CACHE = "/var/cache/catostv/apps"
+REPO = "catostv-apps"
+SERVER = "https://updates.catostv.com/apps/$arch"
+PACKAGES = {"cattube": "catostv-cattube", "catfyn": "catostv-catfyn"}
+
+
+def fail(reason):
+    print(f"failed: {reason}", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
+def run(cmd, what, **kw):
+    print("+", " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, **kw)
+    if r.returncode != 0:
+        fail(what)
+    return r
+
+
+def check_conf():
+    # Refuse a config that drifted from the shipped one: another repository,
+    # an Include, another server or database, or weaker signature checks.
+    st = os.stat(CONF)
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        fail(f"{CONF} must belong to root and not be writable by others")
+    sections, servers = [], []
+    with open(CONF) as f:
+        for raw in f:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line.startswith("["):
+                sections.append(line)
+                continue
+            key, _, value = (p.strip() for p in line.partition("="))
+            if key == "Include":
+                fail(f"{CONF} must not include other files")
+            if key.endswith("SigLevel") and value != "Required":
+                fail(f"{CONF}: {key} must be Required")
+            if key == "GPGDir" and value.rstrip("/") != GPGDIR:
+                fail(f"{CONF}: GPGDir must be {GPGDIR}")
+            if key == "DBPath" and value.rstrip("/") != "/var/lib/pacman":
+                fail(f"{CONF}: DBPath must be the system's")
+            if key == "Server":
+                servers.append((sections[-1] if sections else "", value))
+    if sections != ["[options]", f"[{REPO}]"] or servers != [(f"[{REPO}]", SERVER)]:
+        fail(f"{CONF} must name the CatosTV app repository and nothing else")
+
+
+def primary_fingerprints(args):
+    out = run(["gpg", "--batch", "--with-colons"] + args, "Reading the signing key failed",
+              capture_output=True, text=True).stdout
+    fprs, want = [], False
+    for line in out.splitlines():
+        f = line.split(":")
+        if f[0] in ("pub", "sec"):
+            want = True
+        elif f[0] == "fpr" and want:
+            fprs.append(f[9])
+            want = False
+        elif f[0] in ("sub", "ssb"):
+            want = False
+    return fprs
+
+
+def build_keyring():
+    # Fresh every time: nothing imported by an earlier run survives.
+    shutil.rmtree(GPGDIR, ignore_errors=True)
+    os.makedirs(os.path.dirname(GPGDIR), mode=0o755, exist_ok=True)
+    key = ["pacman-key", "--config", CONF, "--gpgdir", GPGDIR]
+    run(key + ["--init"], "Setting up the app keyring failed")
+    home = ["--homedir", GPGDIR]
+    if primary_fingerprints(home + ["--show-keys", KEYRING]) != [FINGERPRINT]:
+        fail(f"{KEYRING} must hold the CatosTV release key and nothing else")
+    run(key + ["--add", KEYRING], "Adding the release key failed")
+    run(key + ["--lsign-key", FINGERPRINT], "Trusting the release key failed")
+    local = set(primary_fingerprints(home + ["--list-secret-keys"]))
+    public = set(primary_fingerprints(home + ["--list-keys"]))
+    if len(local) != 1 or public - local != {FINGERPRINT}:
+        fail("The app keyring holds keys it should not")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in PACKAGES:
+        fail("usage: app-install " + "|".join(PACKAGES))
+    package = PACKAGES[sys.argv[1]]
+    if not os.path.exists(KEYRING):
+        fail("No CatosTV signing key on this TV")
+    with open("/run/lock/catostv-app-install", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install(package)
+
+
+def install(package):
+    check_conf()
+    pacman = ["pacman", "--config", CONF, "--noconfirm", "--noprogressbar"]
+    target = f"{REPO}/{package}"
+    os.makedirs(CACHE, mode=0o755, exist_ok=True)
+    try:
+        build_keyring()
+        run(pacman + ["-Sy"], "Refreshing the app repository failed")
+        candidates = run(pacman + ["-Sp", "--print-format", "%n %v", target],
+                         f"{package} is not in the app repository",
+                         capture_output=True, text=True).stdout
+        versions = [line.split()[1] for line in candidates.splitlines()
+                    if len(line.split()) == 2 and line.split()[0] == package]
+        if len(versions) != 1:
+            fail(f"Could not determine the repository version of {package}")
+
+        installed = subprocess.run(pacman + ["-Q", package], capture_output=True, text=True)
+        if installed.returncode == 0:
+            current = installed.stdout.split()[1]
+            comparison = run(["vercmp", versions[0], current], "Comparing versions failed",
+                             capture_output=True, text=True)
+            if int(comparison.stdout) <= 0:
+                print(f"{package} is already up to date", flush=True)
+                return
+        elif installed.returncode != 1:
+            fail(f"Reading the installed version of {package} failed")
+
+        run(pacman + ["-S", "--needed", target], f"Installing {package} failed")
+    finally:
+        subprocess.run(["gpgconf", "--homedir", GPGDIR, "--kill", "all"])
+    print(f"done: {package}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

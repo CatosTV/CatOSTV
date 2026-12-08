@@ -1583,6 +1583,18 @@ fn draw_apps(c: &C, v: &ShellView) {
 // -------------------------------------------------------------------- store
 
 fn store_icon_or_mono(c: &C, v: &ShellView, item: &StoreItem, cx: f32, cy: f32, size: f32) {
+    use catostv_core::catos_apps::App as CatosApp;
+    if let Some(app) = CatosApp::from_storefront_id(&item.id) {
+        let tint = theme::app_rgb(if app == CatosApp::CatTube {
+            "red"
+        } else {
+            "violet"
+        });
+        let r = c.r(cx - size / 2.0, cy - size / 2.0, size, size);
+        c.fill(r, size * 0.26, theme::rgba(tint, 90));
+        icons::draw(c, app.icon(), cx, cy, size * 0.65, theme::text());
+        return;
+    }
     if let Some(tex) = v
         .store_icons
         .get(&item.id)
@@ -1608,6 +1620,31 @@ fn store_icon_or_mono(c: &C, v: &ShellView, item: &StoreItem, cx: f32, cy: f32, 
 }
 
 fn store_status(v: &ShellView, item: &StoreItem) -> (Option<String>, Option<f32>, bool) {
+    use catostv_core::catos_apps::App as CatosApp;
+    if let Some(app) = CatosApp::from_storefront_id(&item.id) {
+        let store = &v.shell.catos_store;
+        let installed = v.shell.store_installed(v.ctx, &item.id);
+        let updating = store.has_update(app, v.ctx);
+        let label = if store.installing.is_some() && store.installing == app.package() {
+            let label = if updating {
+                "Updating…"
+            } else {
+                "Installing…"
+            };
+            return (Some(tr(label)), Some(0.0), false);
+        } else if updating {
+            "Update available"
+        } else if app == CatosApp::Catfyn
+            && store.package(app).is_none_or(|p| p.installed.is_none())
+        {
+            "Included with CatosTV"
+        } else if installed {
+            "Installed"
+        } else {
+            "Not installed"
+        };
+        return (Some(tr(label)), None, installed && !updating);
+    }
     match v.shell.store_job(&item.id) {
         Some(StoreJob::Installing(f)) => (
             Some(match f {
@@ -1645,6 +1682,9 @@ fn section_label(cat: StoreCat) -> &'static str {
 /// (title, one line).
 fn store_empty(v: &ShellView, cat: StoreCat, n: usize) -> Option<(String, String)> {
     let s = v.shell;
+    if cat == StoreCat::CatosApps {
+        return (n == 0).then(|| (tr("No CatosTV apps"), String::new()));
+    }
     if !v.ctx.sys.flatpak_available && v.ctx.sys.appliance {
         return Some((
             tr("The Store needs Flatpak"),
@@ -1681,6 +1721,7 @@ fn draw_store(c: &C, v: &ShellView) {
     let s = v.shell;
     let no_overlay = s.overlay().is_none() && !s.top_focus;
     let busy = !s.store_jobs.is_empty();
+    let catos_updates = s.catos_updates(v.ctx).count();
 
     // Sections: a plain list down the left. The one shown is lit; the
     // focused one gets the focus pill.
@@ -1733,8 +1774,10 @@ fn draw_store(c: &C, v: &ShellView) {
             StoreCat::Installed if !v.ctx.sys.flatpaks.is_empty() => {
                 Some(v.ctx.sys.flatpaks.len().to_string())
             }
-            StoreCat::Updates if !v.ctx.sys.updates.app_updates().is_empty() => {
-                Some(v.ctx.sys.updates.app_updates().len().to_string())
+            StoreCat::CatosApps if catos_updates > 0 => Some(catos_updates.to_string()),
+            StoreCat::Updates => {
+                let count = v.ctx.sys.updates.app_updates().len() + catos_updates;
+                (count > 0).then(|| count.to_string())
             }
             _ => None,
         };
@@ -1817,28 +1860,39 @@ fn draw_store(c: &C, v: &ShellView) {
                 Weight::Semibold,
             );
             // No description line: the rest moves up.
-            let lift = if item.blurb.is_empty() { 30.0 } else { 0.0 };
+            let lift = if item.blurb.is_empty() || cat == StoreCat::CatosApps {
+                30.0
+            } else {
+                0.0
+            };
             if !item.blurb.is_empty() {
+                let blurb = if cat == StoreCat::CatosApps {
+                    tr(&item.blurb)
+                } else {
+                    item.blurb.clone()
+                };
                 c.text(
                     tx,
                     174.0,
                     Align2::LEFT_CENTER,
-                    &c.fit(&item.blurb, 760.0, 18.0, Weight::Regular),
+                    &c.fit(&blurb, 760.0, 18.0, Weight::Regular),
                     18.0,
                     theme::text2(),
                     Weight::Regular,
                 );
             }
-            let fit = tr(shell::remote_fit(&item.id).unwrap_or("From Flathub"));
-            c.text(
-                tx,
-                204.0 - lift,
-                Align2::LEFT_CENTER,
-                &fit,
-                14.5,
-                theme::text3(),
-                Weight::Medium,
-            );
+            if cat != StoreCat::CatosApps {
+                let fit = tr(shell::remote_fit(&item.id).unwrap_or("From Flathub"));
+                c.text(
+                    tx,
+                    204.0 - lift,
+                    Align2::LEFT_CENTER,
+                    &fit,
+                    14.5,
+                    theme::text3(),
+                    Weight::Medium,
+                );
+            }
             // Where it stands: installed, installing, or nothing yet.
             let (label, frac, installed) = store_status(v, item);
             if let Some(f) = frac {
@@ -1920,7 +1974,12 @@ fn draw_store(c: &C, v: &ShellView) {
         // Installed: a small tick in the corner. Installing: a thin bar
         // along the bottom of the tile.
         let (_, frac, installed) = store_status(v, item);
-        if installed {
+        let update = catostv_core::catos_apps::App::from_storefront_id(&item.id)
+            .is_some_and(|app| s.catos_store.has_update(app, v.ctx));
+        if update && frac.is_none() {
+            c.circle(x + w - 18.0, y + 18.0, 10.0, theme::primary_container());
+            icons::draw(c, "download", x + w - 18.0, y + 18.0, 12.0, theme::text());
+        } else if installed {
             c.circle(x + w - 18.0, y + 18.0, 9.0, theme::rgb(theme::SUCCESS));
             icons::draw(
                 c,
@@ -1960,7 +2019,18 @@ fn draw_store_updates(c: &C, v: &ShellView) {
     let s = v.shell;
     let u = &v.ctx.sys.updates;
     widgets::title(c, 280.0, 104.0, &tr("Updates"), 34.0);
-    let status = if v.ctx.sys.flatpak_available {
+    let catos_updates = s.catos_updates(v.ctx).count();
+    let status = if s.catos_store.checking || u.apps_checking {
+        tr("Checking…")
+    } else if catos_updates > 0 {
+        let count = u.app_updates().len() + catos_updates;
+        tr(if count == 1 {
+            "%1 update available"
+        } else {
+            "%1 updates available"
+        })
+        .replace("%1", &count.to_string())
+    } else if v.ctx.sys.flatpak_available {
         tr(&u.app_status())
     } else {
         tr("The Store needs Flatpak")
@@ -1979,6 +2049,7 @@ fn draw_store_updates(c: &C, v: &ShellView) {
     let scroll = c.anim("store-updates-scroll", first as f32 * 76.0);
     let list = c.clipped(268.0, 192.0, 972.0, 496.0);
     let busy = u.apps_checking || u.apps_installing;
+    let check_busy = busy || s.catos_store.checking || s.catos_store.installing.is_some();
     for (i, item) in s.store_update_items(v.ctx).iter().enumerate() {
         let y = 204.0 + i as f32 * 76.0 - scroll;
         if y + 64.0 < 192.0 || y > 688.0 {
@@ -1992,12 +2063,18 @@ fn draw_store_updates(c: &C, v: &ShellView) {
                 "",
                 "",
                 "refresh",
-                if busy { RowKind::Info } else { RowKind::Action },
-                busy,
+                if check_busy {
+                    RowKind::Info
+                } else {
+                    RowKind::Action
+                },
+                check_busy,
             ),
             StoreUpdateItem::Install => (
                 if u.apps_installing {
                     "Updating…"
+                } else if catos_updates > 0 {
+                    "Update all Flathub apps"
                 } else {
                     "Update all"
                 },
@@ -2022,9 +2099,19 @@ fn draw_store_updates(c: &C, v: &ShellView) {
                     false,
                 )
             }
+            StoreUpdateItem::CatosApp(app) => (
+                app.name(),
+                "CatosTV Apps",
+                s.catos_store
+                    .package(*app)
+                    .map_or("", |p| p.available.as_str()),
+                "download",
+                RowKind::Action,
+                false,
+            ),
         };
         let title = match item {
-            StoreUpdateItem::App(_) => title.to_owned(),
+            StoreUpdateItem::App(_) | StoreUpdateItem::CatosApp(_) => title.to_owned(),
             _ => tr(title),
         };
         let subtitle = tr(subtitle);
@@ -2041,7 +2128,7 @@ fn draw_store_updates(c: &C, v: &ShellView) {
             },
             t,
         );
-        if matches!(item, StoreUpdateItem::Check) && u.apps_checking
+        if matches!(item, StoreUpdateItem::Check) && (u.apps_checking || s.catos_store.checking)
             || matches!(item, StoreUpdateItem::Install) && u.apps_installing
         {
             widgets::spinner(&list, 1200.0, y + 32.0, 10.0, v.now);
@@ -4176,7 +4263,9 @@ fn draw_key_mapper(c: &C, v: &ShellView, step: &shell::KeyStep) {
 /// Full-screen Store page: icon, name, developer,
 /// summary, actions, description and a row of screenshots. Back returns.
 fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
+    use catostv_core::catos_apps::App as CatosApp;
     let s = v.shell;
+    let native = CatosApp::from_storefront_id(&item.id);
     let tint = theme::app_rgb(catostv_core::desktop::accent_for(&item.id));
     c.fill(c.screen, 0.0, theme::rgb(theme::BG_BOTTOM));
     c.background(Some(tint), true);
@@ -4227,7 +4316,12 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
     );
     // "Developer · how it works with the remote".
     let developer = ready.map(|d| d.developer.clone()).filter(|d| !d.is_empty());
-    let byline = [developer.as_deref(), shell::remote_fit(&item.id)]
+    let remote_fit = if native.is_none() {
+        shell::remote_fit(&item.id)
+    } else {
+        None
+    };
+    let byline = [developer.as_deref(), remote_fit]
         .into_iter()
         .flatten()
         .map(tr)
@@ -4246,11 +4340,16 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
         .map(|d| d.summary.as_str())
         .filter(|t| !t.is_empty())
         .unwrap_or(&item.blurb);
+    let summary = if native.is_some() {
+        tr(summary)
+    } else {
+        summary.to_string()
+    };
     c.text(
         230.0,
-        162.0,
+        if byline.is_empty() { 137.0 } else { 162.0 },
         Align2::LEFT_TOP,
-        &c.fit(summary, 980.0, 19.0, Weight::Regular),
+        &c.fit(&summary, 980.0, 19.0, Weight::Regular),
         19.0,
         theme::text2(),
         Weight::Regular,
@@ -4258,25 +4357,87 @@ fn draw_store_app(c: &C, v: &ShellView, item: &StoreItem, index: usize) {
 
     // Install, or Open and Remove. While it installs: how far along.
     let acts = s.actions_for(item, v.ctx);
+    let button_step = if native.is_some() { 208.0 } else { 180.0 };
     for (k, a) in acts.iter().enumerate() {
         let t = focus_t(c, ("storeact", k), index == k);
-        let rect = c.r(228.0 + k as f32 * 180.0, 214.0, 164.0, 52.0);
+        let rect = c.r(
+            228.0 + k as f32 * button_step,
+            214.0,
+            button_step - 16.0,
+            52.0,
+        );
         let style = match a {
-            shell::StoreAction::Install | shell::StoreAction::Open => ButtonStyle::Primary,
-            shell::StoreAction::Remove => ButtonStyle::Secondary,
+            shell::StoreAction::Install
+            | shell::StoreAction::Open
+            | shell::StoreAction::UpdateCatos => ButtonStyle::Primary,
+            _ => ButtonStyle::Secondary,
         };
         widgets::button(c, rect, &tr(a.label()), style, t);
         c.hit(rect, Target::Item(k));
     }
     let after_buttons =
-        228.0 + acts.len() as f32 * 180.0 + if acts.is_empty() { 4.0 } else { 12.0 };
+        228.0 + acts.len() as f32 * button_step + if acts.is_empty() { 4.0 } else { 12.0 };
     let (label, frac, installed) = store_status(v, item);
     if let Some(f) = frac {
         widgets::progress_bar(c, after_buttons, 232.0, 260.0, f, v.now);
     }
-    if let Some(l) = label.filter(|_| !installed || acts.is_empty()) {
+    if let Some(l) = label.filter(|_| native.is_some() || !installed || acts.is_empty()) {
         let y = if frac.is_some() { 256.0 } else { 240.0 };
         status_line(c, after_buttons, y, &l);
+    }
+
+    if let Some(app) = native {
+        let mut y = 308.0;
+        if let Some(url) = app.repository() {
+            widgets::section(c, 64.0, y, &tr("Source repository"));
+            c.text(
+                64.0,
+                y + 30.0,
+                Align2::LEFT_CENTER,
+                url,
+                17.0,
+                theme::text2(),
+                Weight::Regular,
+            );
+            y += 78.0;
+        }
+        if let Some(installed) = s
+            .catos_store
+            .package(app)
+            .and_then(|p| p.installed.as_ref())
+        {
+            status_line(
+                c,
+                64.0,
+                y,
+                &tr("Installed package %1").replace("%1", installed),
+            );
+            y += 32.0;
+        } else if app == CatosApp::CatTube
+            && let Some(version) = shell::catos_entry(app, v.ctx)
+                .and_then(|entry| s.catos_store.bundled_version(entry))
+        {
+            status_line(
+                c,
+                64.0,
+                y,
+                &tr("Bundled version %1").replace("%1", &version.to_string()),
+            );
+            y += 32.0;
+        }
+        if let Some(package) = s.catos_store.package(app) {
+            status_line(
+                c,
+                64.0,
+                y,
+                &tr("Repository package %1").replace("%1", &package.available),
+            );
+        } else if app.package().is_some() && s.catos_store.checking {
+            widgets::busy_line(c, 64.0, y, &tr("Checking…"), true, v.now);
+        } else if app.package().is_some() && s.catos_store.check_failed {
+            status_line(c, 64.0, y, &tr("Could not check CatosTV app packages"));
+        }
+        return;
     }
 
     // Description (a few lines) or the loading state.
