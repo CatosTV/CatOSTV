@@ -117,6 +117,8 @@ OSREL
 # One wrong name aborts mkarchiso.
 cat >> "$PROFILE/packages.x86_64" <<'PKGS'
 curl
+ddcutil
+i2c-tools
 greetd
 greetd-agreety
 labwc
