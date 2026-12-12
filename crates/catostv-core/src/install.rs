@@ -87,6 +87,7 @@ pub const BASE_PACKAGES: &[&str] = &[
     "wget",
     "tar",
     "unzip",
+    "brightnessctl",
     "mkinitcpio",
     // In-memory compressed swap (zram)
     "zram-generator",
