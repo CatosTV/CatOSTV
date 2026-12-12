@@ -17,3 +17,6 @@ icons=0
 
 # Volume bar (catostv-ctl volume-up/down/mute sends the level as a hint).
 progress-color=over #8b7cffcc
+
+[app-name=brightness-osd]
+anchor=bottom-center

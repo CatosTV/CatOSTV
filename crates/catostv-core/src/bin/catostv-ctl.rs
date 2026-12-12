@@ -21,15 +21,12 @@ use catostv_core::ipc::{self, ShellCommand};
 use catostv_core::process::{Cmd, Runner, SystemRunner};
 use catostv_core::{audio, brightness};
 
-/// The id mako gave the last volume notification is kept here, so the
-/// next change replaces it instead of stacking a new one
-/// ("two panels, 1 more, 2 more…"). A made-up id does not replace
-/// anything: `-r` only works with an id the server handed out.
-fn show_level(r: &mut impl Runner, control: &str, title: String, value: u32) {
+/// Keep the notification ID so the next adjustment replaces the same bar.
+fn show_level(r: &mut impl Runner, control: &str, app_name: &str, title: String, value: u32) {
     let id_path = catostv_core::env::runtime_dir().join(format!("catostv-{control}-nid"));
     let mut cmd = Cmd::new("notify-send").args([
         "-a",
-        "CatosTV",
+        app_name,
         "-t",
         "1500",
         "-p",
@@ -64,7 +61,13 @@ fn adjust_brightness(increase: bool) -> catostv_core::error::Result<()> {
     }
     let mut r = SystemRunner;
     if let Some(level) = brightness::step(&mut r, increase)? {
-        show_level(&mut r, "brightness", format!("Brightness {level}%"), level);
+        show_level(
+            &mut r,
+            "brightness",
+            "brightness-osd",
+            format!("Brightness {level}%"),
+            level,
+        );
     } else {
         return Err(catostv_core::error::Error::msg(
             "Brightness control is unavailable",
@@ -89,7 +92,7 @@ fn volume(arg: &str) -> Option<i32> {
             } else {
                 (format!("Volume {}%", v.percent), v.percent)
             };
-            show_level(&mut r, "volume", title, value.into());
+            show_level(&mut r, "volume", "CatosTV", title, value.into());
             Some(0)
         }
         Err(e) => {
