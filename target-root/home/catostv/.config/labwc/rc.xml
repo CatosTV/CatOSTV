@@ -154,6 +154,21 @@
     <keybind key="W-2"><action name="GoToDesktop" to="2" /></keybind>
     <!-- CatosTV Key Mapper -->
     <!-- End CatosTV Key Mapper -->
+
+    <!-- Helligkeit (CatosTV Mako-OSD) -->
+    <keybind key="XF86ChannelUp">
+      <action name="Execute" command="~/.local/bin/brightness-osd +1%" />
+    </keybind>
+    <keybind key="XF86ChannelDown">
+      <action name="Execute" command="~/.local/bin/brightness-osd 1%-" />
+    </keybind>
+
+     <keybind key="XF86MonBrightnessUp">
+      <action name="Execute" command="~/.local/bin/brightness-osd +1%" />
+    </keybind>
+    <keybind key="XF86MonBrightnessDown">
+      <action name="Execute" command="~/.local/bin/brightness-osd 1%-" />
+    </keybind>
   </keyboard>
 
   <!-- Defining any mousebind disables labwc's defaults, which include the
