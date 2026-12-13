@@ -163,6 +163,8 @@ pub const BASE_PACKAGES: &[&str] = &[
     "mpv-mpris",
     // Recents thumbnails (screenshots)
     "grim",
+    "brightnessctl",
+    "ddcutil",
     // On-screen notices over apps (volume bar) and the boot screen
     "mako",
     "libnotify",

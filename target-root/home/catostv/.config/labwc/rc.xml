@@ -97,6 +97,12 @@
     <keybind key="XF86AudioMute">
       <action name="Execute" command="/usr/local/bin/catostv-ctl mute" />
     </keybind>
+    <keybind key="XF86MonBrightnessUp" onRelease="yes">
+      <action name="Execute" command="/usr/local/bin/catostv-ctl brightness-up" />
+    </keybind>
+    <keybind key="XF86MonBrightnessDown" onRelease="yes">
+      <action name="Execute" command="/usr/local/bin/catostv-ctl brightness-down" />
+    </keybind>
 
     <!-- Search key on remotes / keyboards: CatosTV Search. -->
     <keybind key="XF86Search">

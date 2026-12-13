@@ -1,5 +1,5 @@
 //! `catostv-ctl <command>`, send one IPC command to the running shell, or
-//! change the volume.
+//! change the volume or brightness.
 //!
 //! Used by labwc key bindings (Home, Control Center, power key, volume).
 //! Exit codes: 0 sent, 1 shell not reachable / volume failed, 2 usage error.
@@ -17,16 +17,60 @@
 //! and the shell does what the key is mapped to. Only codes of keys that
 //! can be mapped are accepted.
 
-use catostv_core::audio;
 use catostv_core::ipc::{self, ShellCommand};
 use catostv_core::process::{Cmd, Runner, SystemRunner};
+use catostv_core::{audio, brightness};
 
 /// The id mako gave the last volume notification is kept here, so the
 /// next change replaces it instead of stacking a new one
 /// ("two panels, 1 more, 2 more…"). A made-up id does not replace
 /// anything: `-r` only works with an id the server handed out.
-fn volume_id_path() -> std::path::PathBuf {
-    catostv_core::env::runtime_dir().join("catostv-volume-nid")
+fn show_level(r: &mut impl Runner, control: &str, title: String, value: u32) {
+    let id_path = catostv_core::env::runtime_dir().join(format!("catostv-{control}-nid"));
+    let mut cmd = Cmd::new("notify-send").args([
+        "-a",
+        "CatosTV",
+        "-t",
+        "1500",
+        "-p",
+        "-h",
+        &format!("int:value:{value}"),
+    ]);
+    if let Some(id) = std::fs::read_to_string(&id_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+    {
+        cmd = cmd.args(["-r", &id.to_string()]);
+    }
+    if let Ok(out) = r.run_ok(&cmd.arg(title)) {
+        let id = out.stdout.trim();
+        if id.parse::<u32>().is_ok() {
+            let _ = std::fs::write(&id_path, id);
+        }
+    }
+}
+
+fn adjust_brightness(increase: bool) -> catostv_core::error::Result<()> {
+    // Key presses can overlap while a DDC/CI transaction is in progress.
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(catostv_core::env::runtime_dir().join("catostv-brightness-lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
+    }
+    let mut r = SystemRunner;
+    if let Some(level) = brightness::step(&mut r, increase)? {
+        show_level(&mut r, "brightness", format!("Brightness {level}%"), level);
+    } else {
+        return Err(catostv_core::error::Error::msg(
+            "Brightness control is unavailable",
+        ));
+    }
+    Ok(())
 }
 
 fn volume(arg: &str) -> Option<i32> {
@@ -45,31 +89,7 @@ fn volume(arg: &str) -> Option<i32> {
             } else {
                 (format!("Volume {}%", v.percent), v.percent)
             };
-            let id_path = volume_id_path();
-            let mut args = vec![
-                "-a".to_string(),
-                "CatosTV".to_string(),
-                "-t".to_string(),
-                "1500".to_string(),
-                "-p".to_string(),
-                "-h".to_string(),
-                format!("int:value:{value}"),
-            ];
-            if let Some(id) = std::fs::read_to_string(&id_path)
-                .ok()
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-            {
-                args.push("-r".into());
-                args.push(id);
-            }
-            args.push(title);
-            if let Ok(out) = r.run(&Cmd::new("notify-send").args(args)) {
-                let id = out.stdout.trim();
-                if !id.is_empty() {
-                    let _ = std::fs::write(&id_path, id);
-                }
-            }
+            show_level(&mut r, "volume", title, value.into());
             Some(0)
         }
         Err(e) => {
@@ -85,7 +105,15 @@ fn main() {
         println!("{}", ShellCommand::usage());
         println!("raise <window>  bring that window to the front");
         println!("mapped-key <code>  a Key Mapper key was pressed (run by labwc)");
+        println!("brightness-up / brightness-down  adjust display brightness");
         println!("socket: {}", ipc::socket_path().display());
+        return;
+    }
+    if matches!(arg.as_str(), "brightness-up" | "brightness-down") {
+        if let Err(e) = adjust_brightness(arg == "brightness-up") {
+            eprintln!("catostv-ctl: {e}");
+            std::process::exit(1);
+        }
         return;
     }
     if arg == "mapped-key" {
