@@ -88,7 +88,7 @@ for each update. Changes on `main` may be ahead of the published ISO and OTA.
 On Arch Linux:
 
 ```sh
-sudo pacman -S --needed base-devel git rustup archiso grub ttf-dejavu freetype2
+sudo pacman -S --needed base-devel git rustup archiso grub reflector ttf-dejavu freetype2
 rustup default stable
 git clone https://github.com/CatosTV/CatOSTV.git
 cd CatOSTV

@@ -40,6 +40,31 @@ sudo rm -rf "$WORK"
 mkdir -p "$ROOT/build" "$OUT"
 cp -a /usr/share/archiso/configs/releng "$PROFILE"
 
+# Rank mirrors for mkarchiso only. Keep the original list as a fallback.
+if command -v reflector >/dev/null 2>&1; then
+  echo "==> Ranking Arch mirrors for the ISO build"
+  ranked="$PROFILE/ranked-mirrors"
+  if timeout 60 reflector --protocol https --age 24 --latest 30 \
+      --fastest 8 --sort rate --threads 8 --download-timeout 4 --save "$ranked" &&
+      grep -qE '^Server = https://[^[:space:]]+/\$repo/os/\$arch$' "$ranked"; then
+    awk '
+      NR == FNR {
+        if ($0 ~ /^Server = https:\/\/[^[:space:]]+\/\$repo\/os\/\$arch$/)
+          servers = servers $0 "\n"
+        next
+      }
+      /^[[:space:]]*Include[[:space:]]*=[[:space:]]*\/etc\/pacman\.d\/mirrorlist[[:space:]]*$/ {
+        printf "%s", servers
+      }
+      { print }
+    ' "$ranked" "$PROFILE/pacman.conf" > "$PROFILE/pacman.conf.ranked"
+    mv "$PROFILE/pacman.conf.ranked" "$PROFILE/pacman.conf"
+  else
+    echo "==> Mirror ranking unavailable; using the default list"
+  fi
+  rm -f "$ranked"
+fi
+
 # pacman ≥ 7 sandboxes downloads with Landlock + the 'alpm' user. Inside
 # containers (e.g. a Proxmox LXC build box) that fails with "Landlock is not
 # supported by the kernel". If the build host had to disable the sandbox, do
@@ -175,9 +200,8 @@ mkdir -p "$A/usr/share/catostv"
 cp -a "$ROOT/target-root" "$A/usr/share/catostv/install-root"
 # CatTube, the YouTube app, from its own release (cattube.lock).
 "$ROOT/scripts/fetch-cattube.sh" "$A/usr/share/catostv/install-root"
-# The installer's fallback pin when the update server can't be reached:
-# the Arch Linux Archive day this ISO's packages come from (UTC; the
-# snapshot of a day is complete once the day is over, so take yesterday).
+# Use yesterday's complete Arch Archive snapshot when the installer
+# cannot get the signed release date from the update server.
 date -u -d yesterday +%Y/%m/%d >"$A/usr/share/catostv/archive-date"
 "$ROOT/target/release/catostv-diag" packages >"$A/usr/share/catostv/install-root/usr/share/catostv/packages.txt"
 
