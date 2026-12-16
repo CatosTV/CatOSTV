@@ -83,6 +83,8 @@ pub const BASE_PACKAGES: &[&str] = &[
     "linux-firmware",
     "ntfs-3g",
     "ntfsprogs",
+    "ddcutil",
+    "i2c-tools",
     "nano",
     "wget",
     "tar",
