@@ -7,6 +7,24 @@
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/catostv"
 mkdir -p "$STATE"
 
+# Helligkeits-OSD-Skript anlegen
+mkdir -p "$HOME/.local/bin"
+cat << 'EOF' > "$HOME/.local/bin/brightness-osd"
+#!/usr/bin/env bash
+brightnessctl set "$1" >/dev/null
+
+current=$(brightnessctl get)
+max=$(brightnessctl max)
+percent=$(( current * 100 / max ))
+
+notify-send \
+  -t 2222 \
+  -h string:x-canonical-private-synchronous:catostv-brightness-nid \
+  -h int:value:"$percent" \
+  "Brightness  ${percent}%"
+EOF
+chmod +x "$HOME/.local/bin/brightness-osd"
+
 # supervise NAME PAUSE COMMAND..., run COMMAND forever, logging to NAME.log.
 # A lock makes this idempotent: if labwc restarts and runs autostart again
 # while the old supervisors are alive, no second copy starts (two cecd
