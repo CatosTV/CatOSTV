@@ -31,6 +31,8 @@ pub enum ShellCommand {
     Apps,
     /// Open the power menu (bound to the hardware power key).
     Power,
+    Wake,
+    CastPlaying,
     /// Re-read `apps.toml`.
     Reload,
     /// Sent by `catostv-inputd` when the user repeats or holds Back inside an
@@ -65,13 +67,15 @@ pub enum ShellCommand {
 
 impl ShellCommand {
     /// Every command without a key code.
-    pub const ALL: [ShellCommand; 20] = [
+    pub const ALL: [ShellCommand; 22] = [
         Self::Home,
         Self::Quick,
         Self::Settings,
         Self::Search,
         Self::Apps,
         Self::Power,
+        Self::Wake,
+        Self::CastPlaying,
         Self::Reload,
         Self::Escape,
         Self::NavUp,
@@ -97,6 +101,8 @@ impl ShellCommand {
             Self::Search => "search",
             Self::Apps => "apps",
             Self::Power => "power",
+            Self::Wake => "wake",
+            Self::CastPlaying => "cast-playing",
             Self::Reload => "reload",
             Self::Escape => "escape",
             Self::NavUp => "nav-up",

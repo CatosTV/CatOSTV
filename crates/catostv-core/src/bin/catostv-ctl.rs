@@ -76,6 +76,52 @@ fn adjust_brightness(increase: bool) -> catostv_core::error::Result<()> {
     Ok(())
 }
 
+fn prepare_cast() {
+    use catostv_core::{env, mpv, playback::Source, uinput};
+    let mut r = SystemRunner;
+    let _ = ipc::send(ShellCommand::Wake);
+    let _ = r.run(&Cmd::new("wlopm").args(["--on", "*"]));
+    for source in [Source::Catfyn, Source::Cast, Source::Player] {
+        let _ = mpv::ipc_request(
+            &env::runtime_dir().join(source.socket()),
+            &[
+                mpv::Arg::Str("set_property"),
+                mpv::Arg::Str("pause"),
+                mpv::Arg::Bool(true),
+            ],
+        );
+    }
+    let front = uinput::front();
+    let external_player = front == uinput::Front::App
+        && catostv_core::toplevel::list().is_ok_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window.activated && Source::from_window(&window.app_id).is_none())
+        });
+    if front == uinput::Front::Android || external_player {
+        let _ = uinput::KeySender::new("CatosTV cast controls").tap("XF86AudioPause");
+    }
+    if let Ok(bus) = r.run_ok(&Cmd::new("busctl").args(["--user", "--no-legend", "list"])) {
+        for name in bus
+            .stdout
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+        {
+            if name.starts_with("org.mpris.MediaPlayer2.") {
+                let _ = r.run(&Cmd::new("busctl").args([
+                    "--user",
+                    "--timeout=1s",
+                    "call",
+                    name,
+                    "/org/mpris/MediaPlayer2",
+                    "org.mpris.MediaPlayer2.Player",
+                    "Pause",
+                ]));
+            }
+        }
+    }
+}
+
 fn volume(arg: &str) -> Option<i32> {
     let mut r = SystemRunner;
     let device = catostv_core::cec::kernel_device();
@@ -118,6 +164,22 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if arg == "prepare-cast" {
+        prepare_cast();
+        return;
+    }
+    if arg == "show-cast" {
+        use catostv_core::{compositor, playback::Source, toplevel};
+        let player = Source::CatTube.window();
+        if toplevel::list().is_ok_and(|windows| windows.iter().any(|w| w.app_id == player))
+            && compositor::show_app_workspace(&mut SystemRunner, true).is_ok()
+            && toplevel::activate_fullscreen(player).unwrap_or(false)
+        {
+            let _ = ipc::send(ShellCommand::CastPlaying);
+            return;
+        }
+        std::process::exit(1);
     }
     if arg == "mapped-key" {
         let rest: Vec<String> = std::env::args().skip(2).collect();

@@ -1360,6 +1360,15 @@ impl ShellApp {
             } else {
                 cmd
             };
+            if cmd == ShellCommand::CastPlaying {
+                let source = catostv_core::playback::Source::CatTube;
+                let mut w = lock(&watch);
+                w.foreground = Some(source.app().into());
+                w.foreground_window = Some(source.window().into());
+                w.android_front = false;
+                w.android_opened = None;
+                w.mouse = false;
+            }
             // Back ×3 / hold Back inside an app (catostv-inputd): switch to
             // CatosTV right here, the UI loop is paused while an app is in
             // front, so queuing it did nothing.
@@ -3981,6 +3990,14 @@ impl ShellApp {
             }
         }
         match msg {
+            Msg::Ipc(ShellCommand::Wake, _) => {
+                self.last_input = Instant::now();
+            }
+            Msg::Ipc(ShellCommand::CastPlaying, _) => {
+                self.foreground = Some(catostv_core::playback::Source::CatTube.app().into());
+                self.last_input = Instant::now();
+                self.sync_watch();
+            }
             // Controller navigation is queued for the next frame (it needs
             // the shell context). A press older than a moment was made
             // while an app was in front (the shell's loop was paused):

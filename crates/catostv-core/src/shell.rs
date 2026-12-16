@@ -2271,6 +2271,8 @@ impl Shell {
             // Handled by the GUI (it reads the captured code, it changes
             // the volume and shows the panel).
             ShellCommand::PadCaptured
+            | ShellCommand::Wake
+            | ShellCommand::CastPlaying
             | ShellCommand::KeyCaptured(_)
             | ShellCommand::MappedKey(_)
             | ShellCommand::VolumeUp
