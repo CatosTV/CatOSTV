@@ -367,6 +367,50 @@ impl VirtualKeyboard {
         std::thread::sleep(Duration::from_millis(12));
         self.key(code, false)
     }
+
+    /// Android reads Linux key codes through Waydroid. The TV image's
+    /// virtual keyboard uses the standard US layout.
+    pub fn type_ascii(&mut self, text: &str) -> io::Result<()> {
+        let keys: Option<Vec<_>> = text.bytes().map(ascii_key).collect();
+        let keys =
+            keys.ok_or_else(|| io::Error::other("Unsupported Android keyboard character"))?;
+        for (code, shifted) in keys {
+            if shifted {
+                self.key(42, true)?; // Left Shift
+            }
+            let tapped = self.tap(code);
+            if shifted {
+                let released = self.key(42, false);
+                tapped.and(released)?;
+            } else {
+                tapped?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ascii_key(c: u8) -> Option<(u16, bool)> {
+    [
+        (2, "1234567890-=", "!@#$%^&*()_+"),
+        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+        (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+        (57, " ", ""),
+    ]
+    .into_iter()
+    .find_map(|(first, plain, shifted)| {
+        plain
+            .bytes()
+            .position(|b| b == c)
+            .map(|i| (first + i as u16, false))
+            .or_else(|| {
+                shifted
+                    .bytes()
+                    .position(|b| b == c)
+                    .map(|i| (first + i as u16, true))
+            })
+    })
 }
 
 /// A virtual mouse: relative motion, wheel, left / right / middle button.
@@ -517,6 +561,15 @@ impl KeySender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_typing_uses_standard_printable_key_codes() {
+        assert!((b' '..=b'~').all(|c| ascii_key(c).is_some()));
+        assert_eq!(ascii_key(b'A'), Some((30, true)));
+        assert_eq!(ascii_key(b'@'), Some((3, true)));
+        assert_eq!(ascii_key(b'.'), Some((KEY_DOT, false)));
+        assert_eq!(ascii_key(b'\n'), None);
+    }
 
     #[test]
     fn virtual_keyboards_never_look_like_a_gamepad() {

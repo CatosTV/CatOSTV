@@ -127,6 +127,10 @@ APKs, fixing problems) is in **[the Android guide](ANDROID.md)**.
 Open the address in your phone's browser on the same Wi-Fi. It has a
 touchpad and a keyboard.
 
+The TV's hostname also works if it resolves on your network. To use a
+custom DNS name, add it to `/etc/catostv/remote-hosts`, one name per line,
+and restart the TV session.
+
 - **Casting**: apps that "play to" a DLNA device see the TV as
   **CatosTV**. Casting from the YouTube app plays in CatTube. Turn casting
   on or off with **Settings → Cast & remote → Cast to this TV**.

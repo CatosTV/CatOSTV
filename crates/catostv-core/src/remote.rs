@@ -21,7 +21,7 @@
 //!   labwc matches key bindings by keysym for virtual keyboards, so Home
 //!   (`XF86HomePage`) and Control Center (`F10`) trigger CatosTV's global
 //!   bindings exactly like a real remote.
-//! * Hardening: requests whose `Host` is not an IP literal are refused
+//! * Hardening: requests whose `Host` is neither an IP literal nor a trusted name are refused
 //!   (blocks DNS rebinding), cross-origin POSTs are refused, the token is a
 //!   custom header (no CORS is ever granted), responses carry a strict
 //!   Content-Security-Policy.
@@ -194,12 +194,14 @@ impl PinLimiter {
 /// Remote daemon state.
 pub struct Remote {
     pin: String,
+    hostnames: Vec<String>,
     sessions: Mutex<Vec<(String, Instant)>>,
     limiter: Mutex<PinLimiter>,
     runner: Mutex<Box<dyn Runner + Send>>,
     /// Real key presses (uinput, see `crate::uinput`); `None` = through
     /// the runner with `wtype` (tests, and the fallback).
     keys: Option<Mutex<crate::uinput::KeySender>>,
+    android_keyboard: Mutex<Option<crate::uinput::VirtualKeyboard>>,
     /// The touchpad's pointer; `None`: the page's touchpad gets an error.
     pointer: Option<Mutex<PointerSink>>,
 }
@@ -257,6 +259,35 @@ pub fn parse_pointer(pairs: &[(String, String)]) -> Result<Vec<PointerAction>, &
 }
 
 impl Remote {
+    /// Names configured by the TV administrator, never by the client or DNS.
+    pub fn with_hostnames(mut self, names: &str) -> Self {
+        self.hostnames = names
+            .lines()
+            .filter_map(|line| {
+                let name = line.split('#').next()?.trim();
+                hostname(name).map(str::to_ascii_lowercase)
+            })
+            .collect();
+        self
+    }
+
+    fn accepts_host(&self, host: &str) -> bool {
+        if http::host_is_ip_literal(host) {
+            return true;
+        }
+        let host = host.trim();
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.parse::<u16>().is_ok_and(|p| p > 0) => name,
+            Some(_) => return false,
+            None => host,
+        };
+        hostname(name).is_some_and(|name| {
+            self.hostnames
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(name))
+        })
+    }
+
     /// Press keys on a virtual keyboard (so Android apps get them too).
     pub fn with_virtual_keyboard(mut self) -> Self {
         self.keys = Some(Mutex::new(crate::uinput::KeySender::new(
@@ -322,13 +353,44 @@ impl Remote {
         }
     }
 
+    fn type_text(&self, text: &str) -> std::result::Result<(), &'static str> {
+        use crate::uinput::{self, Front, VirtualKeyboard};
+        if self.keys.is_none() || uinput::front() != Front::Android {
+            return self
+                .run(&text_cmd(text))
+                .then_some(())
+                .ok_or("The TV could not type the text");
+        }
+        if !text.is_ascii() {
+            return Err("The Android keyboard supports ASCII text");
+        }
+        let unavailable = "The TV could not type the text";
+        let mut keyboard = self.android_keyboard.lock().map_err(|_| unavailable)?;
+        if keyboard.is_none() {
+            *keyboard = Some(
+                VirtualKeyboard::create_full("CatosTV phone keyboard").map_err(|_| unavailable)?,
+            );
+        }
+        if keyboard
+            .as_mut()
+            .is_some_and(|k| k.type_ascii(text).is_ok())
+        {
+            Ok(())
+        } else {
+            *keyboard = None;
+            Err(unavailable)
+        }
+    }
+
     pub fn new(pin: String, runner: Box<dyn Runner + Send>) -> Self {
         Self {
             pin,
+            hostnames: Vec::new(),
             sessions: Mutex::new(Vec::new()),
             limiter: Mutex::new(PinLimiter::default()),
             runner: Mutex::new(runner),
             keys: None,
+            android_keyboard: Mutex::new(None),
             pointer: None,
         }
     }
@@ -379,6 +441,21 @@ impl Remote {
     }
 }
 
+fn hostname(name: &str) -> Option<&str> {
+    let name = name.strip_suffix('.').unwrap_or(name);
+    (name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }))
+    .then_some(name)
+}
+
 fn json_msg(status: u16, key: &str, value: &str) -> Response {
     Response::json(
         status,
@@ -410,7 +487,7 @@ fn same_origin(req: &Request) -> bool {
 /// Handle one request.
 pub fn handle_http(req: &Request, remote: &Remote) -> Response {
     if let Some(host) = req.header("host")
-        && !http::host_is_ip_literal(host)
+        && !remote.accepts_host(host)
     {
         return secure(Response::status_only(421));
     }
@@ -449,10 +526,11 @@ pub fn handle_http(req: &Request, remote: &Remote) -> Response {
                 let text = sanitize_text(http::form_value(&pairs, "text").unwrap_or(""));
                 if text.is_empty() {
                     json_msg(400, "error", "nothing to type")
-                } else if remote.run(&text_cmd(&text)) {
-                    json_msg(200, "ok", "typed")
                 } else {
-                    json_msg(500, "error", "the TV could not type the text")
+                    match remote.type_text(&text) {
+                        Ok(()) => json_msg(200, "ok", "typed"),
+                        Err(e) => json_msg(500, "error", e),
+                    }
                 }
             }
         }
@@ -1113,5 +1191,22 @@ mod tests {
             &r,
         );
         assert_eq!(resp.status, 401, "oldest session evicted");
+    }
+
+    #[test]
+    fn configured_remote_hostnames_are_exact() {
+        let (remote, _) = remote();
+        let remote = remote.with_hostnames("TV.lan # local alias\ninvalid.*\n");
+        for host in ["tv.lan:8099", "TV.LAN.", "192.168.1.2:8099"] {
+            assert!(remote.accepts_host(host), "{host}");
+        }
+        for host in [
+            "evil.tv.lan",
+            "tv.lan.evil.example",
+            "tv.lan:bad",
+            "invalid.example",
+        ] {
+            assert!(!remote.accepts_host(host), "{host}");
+        }
     }
 }

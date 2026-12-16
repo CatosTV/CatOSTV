@@ -76,8 +76,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let aliases = std::fs::read_to_string("/etc/catostv/remote-hosts").unwrap_or_default();
     let state = Arc::new(
         remote::Remote::new(pin, Box::new(SystemRunner))
+            .with_hostnames(&format!("{hostname}\n{aliases}"))
             .with_virtual_keyboard()
             .with_virtual_mouse(),
     );
