@@ -168,7 +168,10 @@ pub fn newer(candidate: &str, current: &str) -> bool {
 pub fn archive_mirrorlist(date: &str) -> String {
     format!(
         "# CatosTV: packages as of {date} (Arch Linux Archive), set by the updater.\n\
-         Server = https://archive.archlinux.org/repos/{date}/$repo/os/$arch\n"
+         Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch 
+Server = https://archive.archlinux.org/repos/{date}/$repo/os/$arch
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch"
     )
 }
 
