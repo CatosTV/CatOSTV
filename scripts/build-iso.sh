@@ -162,6 +162,7 @@ nvidia-utils
 vulkan-nouveau
 networkmanager
 wpa_supplicant
+brightnessctl
 bluez
 bluez-utils
 pipewire
