@@ -111,6 +111,7 @@ enum Msg {
     /// Android's screen service restarted while an Android app was in
     /// front: its window shows a frozen last frame.
     AndroidScreenRestart,
+    AndroidDisplayChanged(String, Vec<display::Output>),
     /// android-watch closed an Android app that hung.
     AndroidHung(String),
     /// An Android app was uninstalled: (package, name).
@@ -206,6 +207,7 @@ struct Watch {
     /// The Android app CatosTV opened last, and when: an app that
     /// never comes to the front is noticed after [`ANDROID_START_GRACE`].
     android_opened: Option<(String, Instant)>,
+    primary_output: String,
     /// Draw nothing, since then: the window is about to go behind an app,
     /// and the picture it leaves there must not flash up when it next
     /// comes over the app. Ends when the window has the keys again.
@@ -309,6 +311,8 @@ fn spawn_app_watcher(
         let mut tidy_tick = 0u8;
         let mut apps_stamp: Option<String> = None;
         let mut last_top: Option<String> = None;
+        let mut last_android_display_check = None::<Instant>;
+        let mut android_display_changed = false;
         let mut last_thumb: Option<Instant> = None;
         // The app the captures are for, and since when it is in front.
         let mut thumb_app: Option<(String, Instant)> = None;
@@ -559,6 +563,39 @@ fn spawn_app_watcher(
                     }
                     last_top = top;
                 }
+            }
+            if appliance
+                && hidden
+                && android_front
+                && android_on_top
+                && last_android_display_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+            {
+                last_android_display_check = Some(Instant::now());
+                let primary = lock(&watch).primary_output.clone();
+                let changed = std::fs::read_to_string(
+                    catostv_core::env::runtime_dir().join(android::SESSION_OUTPUTS),
+                )
+                .ok()
+                .and_then(|start| {
+                    let outputs = display::outputs(&mut SystemRunner).ok()?;
+                    android::session_display_changed(&start, &outputs, &primary).then_some(outputs)
+                });
+                let size_changed = changed.is_some();
+                // Ignore a single transient configuration during HDMI reconnect.
+                if android_display_changed
+                    && let Some(outputs) = changed
+                    && let Some(package) =
+                        android::read_top().filter(|p| !android::is_android_home(p))
+                    && compositor::show_shell_workspace(&mut SystemRunner, true).is_ok()
+                {
+                    let _ = tx.send(Msg::AndroidDisplayChanged(package, outputs));
+                    ctx.request_repaint();
+                    android_display_changed = false;
+                    continue;
+                }
+                android_display_changed = size_changed;
+            } else if !android_front || !android_on_top {
+                android_display_changed = false;
             }
             // Something installed or removed inside Android (Play Store):
             // the app list is re-read.
@@ -4519,6 +4556,12 @@ impl ShellApp {
                 }
                 self.refresh_soon();
             }
+            Msg::AndroidDisplayChanged(package, outputs) => {
+                if self.foreground_android().is_some() {
+                    self.sys.outputs = outputs;
+                    self.android(ctx, AndroidTask::Launch(package));
+                }
+            }
             Msg::AndroidRetry(task, result) => {
                 self.sys.android_restarting = false;
                 match result {
@@ -4973,6 +5016,7 @@ impl ShellApp {
         let mut w = lock(&self.watch);
         w.foreground = self.foreground.clone();
         w.android_front = android_front;
+        w.primary_output.clone_from(&self.display.primary);
         w.foreground_window = window;
         w.mouse = mouse;
     }
