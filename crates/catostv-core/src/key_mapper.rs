@@ -66,6 +66,8 @@ pub enum Action {
     Quick,
     Home,
     Back,
+    BrightnessUp,
+    BrightnessDown,
     /// Open (or resume) the app with this id.
     App(String),
 }
@@ -83,6 +85,8 @@ impl Action {
             "quick" => Some(Self::Quick),
             "home" => Some(Self::Home),
             "back" => Some(Self::Back),
+            "brightness-up" => Some(Self::BrightnessUp),
+            "brightness-down" => Some(Self::BrightnessDown),
             s => {
                 let id = decode_id(s.strip_prefix(APP_PREFIX)?)?;
                 valid_app_id(&id).then_some(Self::App(id))
@@ -98,6 +102,8 @@ impl Action {
             Self::Quick => "quick".into(),
             Self::Home => "home".into(),
             Self::Back => "back".into(),
+            Self::BrightnessUp => "brightness-up".into(),
+            Self::BrightnessDown => "brightness-down".into(),
             Self::App(id) => format!("{APP_PREFIX}{}", encode_id(id)),
         }
     }
@@ -185,6 +191,8 @@ const fn key(code: u16, keysym: &'static str, name: &'static str) -> MappableKey
 /// left out and why). Each keysym belongs to exactly one key code here and
 /// to no key CatosTV binds itself (tested).
 pub const KEYS: &[MappableKey] = &[
+    key(104, "Page_Up", "Page Up"),
+    key(109, "Page_Down", "Page Down"),
     key(138, "Help", "Help"),               // KEY_HELP
     key(148, "XF86Launch1", "Program 1"),   // KEY_PROG1
     key(149, "XF86Launch2", "Program 2"),   // KEY_PROG2
@@ -208,6 +216,8 @@ pub const KEYS: &[MappableKey] = &[
     key(399, "XF86Green", "Green"),
     key(400, "XF86Yellow", "Yellow"),
     key(401, "XF86Blue", "Blue"),
+    key(402, "XF86ChannelUp", "Channel Up"),
+    key(403, "XF86ChannelDown", "Channel Down"),
 ];
 
 fn find(code: u16) -> Option<&'static MappableKey> {
@@ -674,6 +684,8 @@ mod tests {
             Action::Quick,
             Action::Home,
             Action::Back,
+            Action::BrightnessUp,
+            Action::BrightnessDown,
             Action::App("org.jellyfin.JellyfinDesktop".into()),
             Action::App("waydroid.com.example.tv".into()),
             Action::App("my app/with spaces%and=signs".into()),
@@ -737,13 +749,20 @@ mod tests {
             if let Some(code) = crate::uinput::code_for_keysym(k.keysym) {
                 assert_eq!(code, k.code);
             }
-            // Never typing, Back, or a key with a role in mouse mode.
+            // Channel and Page keep scrolling in mouse mode until mapped.
             assert_eq!(
                 crate::evdev::classify(k.code),
                 crate::gesture::KeyClass::Other,
                 "{k:?}"
             );
-            assert_eq!(crate::cursor::role(k.code), crate::cursor::Role::Pass);
+            if matches!(k.code, 104 | 109 | 402 | 403) {
+                assert!(matches!(
+                    crate::cursor::role(k.code),
+                    crate::cursor::Role::Scroll(_)
+                ));
+            } else {
+                assert_eq!(crate::cursor::role(k.code), crate::cursor::Role::Pass);
+            }
             assert_eq!(key_name(k.code), Some(k.name));
             assert_eq!(capture_key(k.code), CaptureKey::Mappable(k.code));
         }
@@ -778,6 +797,9 @@ mod tests {
     fn capture_classes() {
         assert_eq!(capture_key(138), CaptureKey::Mappable(138));
         assert_eq!(capture_key(148), CaptureKey::Mappable(148));
+        for code in [104, 109, 402, 403] {
+            assert_eq!(capture_key(code), CaptureKey::Mappable(code));
+        }
         for code in [1, 14, 28, 103, 158, 174, 0x160] {
             assert_eq!(capture_key(code), CaptureKey::Ignored, "{code}");
         }

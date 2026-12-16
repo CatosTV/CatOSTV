@@ -420,7 +420,13 @@ impl Mouse {
             // already went to the app.
             return false;
         }
-        match cursor::role(code) {
+        let role = match cursor::role(code) {
+            Role::Scroll(_) if catostv_core::prefs::load().key_map.contains_key(&code) => {
+                Role::Pass
+            }
+            role => role,
+        };
+        match role {
             Role::Move(d) => match value {
                 1 => {
                     let (dx, dy) = self.motion.press(d, now);

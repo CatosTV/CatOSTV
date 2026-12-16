@@ -1348,6 +1348,19 @@ impl ShellApp {
                         return;
                     }
                     Some(key_mapper::Action::Back) => ShellCommand::NavBack,
+                    Some(
+                        action @ (key_mapper::Action::BrightnessUp
+                        | key_mapper::Action::BrightnessDown),
+                    ) => {
+                        let _ = std::thread::spawn(move || {
+                            let _ = SystemRunner.run_ok(
+                                &Cmd::new("/usr/local/bin/catostv-ctl")
+                                    .arg(action.encode())
+                                    .timeout(Duration::from_secs(12)),
+                            );
+                        });
+                        return;
+                    }
                     Some(key_mapper::Action::App(id)) => {
                         let _ = tx.send(Msg::MappedApp(id));
                         ctx.request_repaint();

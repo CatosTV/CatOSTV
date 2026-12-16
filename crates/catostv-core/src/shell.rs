@@ -835,6 +835,8 @@ pub enum KeyChoice {
     Home,
     Back,
     App,
+    BrightnessUp,
+    BrightnessDown,
     Remove,
 }
 
@@ -845,6 +847,8 @@ impl KeyChoice {
             Self::Home => "Home",
             Self::Back => "Back",
             Self::App => "Open app",
+            Self::BrightnessUp => "Brightness up",
+            Self::BrightnessDown => "Brightness down",
             Self::Remove => "Remove mapping",
         }
     }
@@ -855,6 +859,8 @@ impl KeyChoice {
             key_mapper::Action::Home => Self::Home,
             key_mapper::Action::Back => Self::Back,
             key_mapper::Action::App(_) => Self::App,
+            key_mapper::Action::BrightnessUp => Self::BrightnessUp,
+            key_mapper::Action::BrightnessDown => Self::BrightnessDown,
         }
     }
 }
@@ -866,6 +872,8 @@ pub fn key_choices(mapped: bool) -> Vec<KeyChoice> {
         KeyChoice::Home,
         KeyChoice::Back,
         KeyChoice::App,
+        KeyChoice::BrightnessUp,
+        KeyChoice::BrightnessDown,
     ];
     if mapped {
         v.push(KeyChoice::Remove);
@@ -4227,6 +4235,8 @@ impl Shell {
                     KeyChoice::Quick => Some(key_mapper::Action::Quick),
                     KeyChoice::Home => Some(key_mapper::Action::Home),
                     KeyChoice::Back => Some(key_mapper::Action::Back),
+                    KeyChoice::BrightnessUp => Some(key_mapper::Action::BrightnessUp),
+                    KeyChoice::BrightnessDown => Some(key_mapper::Action::BrightnessDown),
                 };
                 self.overlays.pop();
                 if new.as_ref() == current {

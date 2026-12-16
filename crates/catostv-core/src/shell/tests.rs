@@ -2510,7 +2510,7 @@ mod key_mapper_flow {
     fn new_key_picks_an_action_and_main_saves_it() {
         let f = Fixture::new();
         let mut s = Shell::new();
-        let code = supported()[0];
+        let code = crate::cursor::KEY_CHANNELUP;
         open(&mut s, &f);
         assert_eq!(
             s.on_key_captured(code, &f.ctx()),
@@ -2519,14 +2519,24 @@ mod key_mapper_flow {
         assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 0 }));
         assert_eq!(
             s.overlay_len(s.overlay().unwrap(), &f.ctx()),
-            4,
+            6,
             "no Remove"
         );
         // A late press while the list shows is dropped.
         assert!(s.on_key_captured(code, &f.ctx()).is_empty());
         assert_eq!(
-            press(&mut s, &f, &[Action::Down, Action::Ok]),
-            vec![Effect::SaveKeyMapping(code, Some(Mapped::Home))]
+            press(
+                &mut s,
+                &f,
+                &[
+                    Action::Down,
+                    Action::Down,
+                    Action::Down,
+                    Action::Down,
+                    Action::Ok
+                ]
+            ),
+            vec![Effect::SaveKeyMapping(code, Some(Mapped::BrightnessUp))]
         );
         assert!(!s.key_mapper_open());
     }
@@ -2588,7 +2598,7 @@ mod key_mapper_flow {
         );
         // On its current action, with Remove at the end.
         assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 2 }));
-        assert_eq!(s.overlay_len(s.overlay().unwrap(), &f.ctx()), 5);
+        assert_eq!(s.overlay_len(s.overlay().unwrap(), &f.ctx()), 7);
         assert!(
             press(&mut s, &f, &[Action::Ok]).is_empty(),
             "the same action again changes nothing"
@@ -2598,7 +2608,17 @@ mod key_mapper_flow {
             s.on_key_captured(code, &f.ctx());
         }
         assert_eq!(
-            press(&mut s, &f, &[Action::Down, Action::Down, Action::Ok]),
+            press(
+                &mut s,
+                &f,
+                &[
+                    Action::Down,
+                    Action::Down,
+                    Action::Down,
+                    Action::Down,
+                    Action::Ok
+                ]
+            ),
             vec![Effect::SaveKeyMapping(code, None)]
         );
     }
