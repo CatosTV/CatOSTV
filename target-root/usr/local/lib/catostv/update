@@ -5,10 +5,8 @@
 #   1. manifest + detached signature from the address in
 #      /etc/catostv/updates.conf, verified with gpgv against
 #      /usr/share/catostv/updates.gpg;
-#   2. pins pacman to the manifest's Arch Linux Archive day and runs a full
-#      upgrade (packages exactly as tested for that CatosTV version), adding
-#      what the version's packages.txt lists and is missing. Arch is never
-#      upgraded any other way;
+#   2. upgrades system packages from the manifest's Arch Linux Archive day,
+#      keeps newer installed versions, and adds missing required packages;
 #   3. the CatosTV package (sha256 from the signed manifest): binaries to
 #      /usr/local/bin, files over / as the installer copies them.
 # Progress for the interface: /run/catostv/update-state, one line
@@ -56,10 +54,42 @@ def fetch(url, path, limit):
             f.write(chunk)
 
 
-def run(cmd, what):
+def run(cmd, what, **kwargs):
     print("+", " ".join(cmd), flush=True)
-    if subprocess.run(cmd).returncode != 0:
+    result = subprocess.run(cmd, **kwargs)
+    if result.returncode != 0:
         fail(what)
+    return result
+
+
+def upgrade_packages(wanted):
+    run(["pacman", "-Syy", "--noconfirm"], "Refreshing the system package lists failed")
+    missing = []
+    if wanted:
+        needed = subprocess.run(["pacman", "-T", "--", *wanted],
+                                stdout=subprocess.PIPE, text=True)
+        if needed.returncode not in (0, 127):  # pacman returns 127 for unmet dependencies.
+            fail("Checking the required system packages failed")
+        missing = needed.stdout.split()
+
+    # Explicit targets can downgrade even with a single -u. Pass only missing
+    # packages and check what pacman plans to install for their dependencies.
+    upgrade = ["pacman", "-Su", "--needed", "--noconfirm"]
+    plan = run(upgrade + ["--print", "--print-format", "%n %v", "--", *missing],
+               "Resolving the system packages failed", stdout=subprocess.PIPE, text=True)
+    current = run(["pacman", "-Q"], "Reading the installed system packages failed",
+                  stdout=subprocess.PIPE, text=True)
+    installed = dict(line.split() for line in current.stdout.splitlines())
+    for line in plan.stdout.splitlines():
+        name, version = line.split()
+        if name not in installed or installed[name] == version:
+            continue
+        comparison = run(["vercmp", version, installed[name]], "Comparing package versions failed",
+                         stdout=subprocess.PIPE, text=True)
+        if int(comparison.stdout) < 0:
+            fail(f"The update would downgrade {name} from {installed[name]} to {version}")
+
+    run(upgrade + ["--", *missing], "Updating the system packages failed")
 
 
 def version_key(v):
@@ -142,7 +172,7 @@ def main():
         f.write(f"# CatosTV {version}: packages as of {date} (Arch Linux Archive).\n"
                 f"# Your previous list: {backup}\n"
                 f"Server = https://archive.archlinux.org/repos/{date}/$repo/os/$arch\n")
-    run(["pacman", "-Syyuu", "--needed", "--noconfirm"] + wanted, "Updating the system packages failed")
+    upgrade_packages(wanted)
 
     state("running", f"Installing CatosTV {version}")
     for b in sorted(os.listdir(f"{stage}/bin")):
