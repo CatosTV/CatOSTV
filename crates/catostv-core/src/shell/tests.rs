@@ -1276,7 +1276,7 @@ fn restarting_android_needs_no_reset_confirmation_and_cannot_overlap_reset() {
 }
 
 #[test]
-fn android_rows_trigger_setup_and_apk_install() {
+fn android_rows_trigger_setup_settings_and_apk_install() {
     let mut f = Fixture::new();
     f.sys.android.installed = true;
     let mut s = Shell::new();
@@ -1298,9 +1298,15 @@ fn android_rows_trigger_setup_and_apk_install() {
     assert!(s.overlays.is_empty());
     f.sys.android.initialized = true;
     f.sys.android_image = Some("atv16-vanilla".into());
-    // Status, Install an APK, Restart, Reset (no Aurora row).
     assert_eq!(
         press(&mut s, &f, &[Up, Down, Ok]),
+        vec![Effect::AndroidOpenSettings]
+    );
+    f.sys.android_restarting = true;
+    assert!(press(&mut s, &f, &[Ok]).is_empty());
+    f.sys.android_restarting = false;
+    assert_eq!(
+        press(&mut s, &f, &[Down, Ok]),
         vec![Effect::BrowseApks(None)]
     );
     let dir = |name: &str, path: &str| crate::android::FileEntry {

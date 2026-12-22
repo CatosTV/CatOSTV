@@ -296,6 +296,7 @@ pub enum RowId {
     AppSearch,
     HiddenApps,
     AndroidState,
+    AndroidSettings,
     AndroidSetup,
     /// After a failed setup: the same store again (Settings → Android).
     AndroidRetry,
@@ -1341,6 +1342,17 @@ fn android_rows(ctx: &ShellContext) -> Vec<Row> {
                 ));
             }
             v.push(row(
+                RowId::AndroidSettings,
+                "Android Settings",
+                "",
+                "",
+                if ctx.sys.android_restarting || ctx.sys.android_repairing || a.keystore_broken {
+                    RowKind::Info
+                } else {
+                    RowKind::Action
+                },
+            ));
+            v.push(row(
                 RowId::AndroidApk,
                 "Install an APK",
                 "From a USB drive",
@@ -1552,6 +1564,7 @@ mod tests {
             vec![
                 RowId::AndroidState,
                 RowId::AndroidCertify,
+                RowId::AndroidSettings,
                 RowId::AndroidApk,
                 RowId::AndroidRestart,
                 RowId::AndroidRepair

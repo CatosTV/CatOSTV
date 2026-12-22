@@ -822,6 +822,7 @@ pub fn is_tv_only(home: &Path, pkg: &str) -> bool {
 /// Template unit that opens a TV-only app as root (its Android TV entry
 /// point is started with `am start -n`, which needs root).
 pub const LAUNCH_UNIT_PREFIX: &str = "catostv-android-launch@";
+pub const TV_SETTINGS_PACKAGE: &str = "com.android.tv.settings";
 
 /// `systemctl start catostv-android-launch@<pkg>.service`.
 pub fn tv_launch_cmd(pkg: &str) -> Result<Cmd> {
@@ -2585,7 +2586,7 @@ NAME="sr0" KNAME="sr0" PATH="/dev/sr0" PKNAME="" TYPE="rom" SIZE="1073741312" RO
         assert!(!sync_tv_desktops(home, &with_svc, true));
         assert!(!is_tv_only(home, "com.google.android.tv.remote.service"));
         assert!(is_hidden_package("com.google.android.katniss"));
-        assert!(is_hidden_package("com.android.tv.settings"));
+        assert!(is_hidden_package(TV_SETTINGS_PACKAGE));
         assert!(!is_hidden_package("com.android.vending"));
         assert!(!is_hidden_package("com.google.android.youtube.tv"));
         assert!(!is_hidden_package("org.smarttube.stable"));

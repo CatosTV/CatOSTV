@@ -3270,6 +3270,10 @@ impl ShellApp {
                 self.android(ctx, AndroidTask::InstallApk(path));
             }
             Effect::AndroidOpenStore => self.android(ctx, AndroidTask::OpenAurora),
+            Effect::AndroidOpenSettings => self.android(
+                ctx,
+                AndroidTask::Launch(android::TV_SETTINGS_PACKAGE.to_string()),
+            ),
             Effect::AndroidRestart => {
                 if self.sys.android_restarting
                     || self.sys.android_repairing

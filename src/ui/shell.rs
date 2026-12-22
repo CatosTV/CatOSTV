@@ -2287,6 +2287,7 @@ fn row_icon(id: settings::RowId) -> Option<&'static str> {
         R::AndroidState | R::AndroidSetup | R::AndroidVariant | R::AndroidCertify => "android",
         R::AndroidRetry => "refresh",
         R::AndroidApk => "usb",
+        R::AndroidSettings => "gear",
         R::AndroidStore => "store",
         R::AndroidRepair | R::AndroidRestart => "refresh",
         R::CastReceiver => "cast",

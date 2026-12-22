@@ -1346,6 +1346,7 @@ pub enum Effect {
     BrowseApks(Option<String>),
     InstallApk(String),
     AndroidOpenStore,
+    AndroidOpenSettings,
     KdeAccept(String),
     KdePair(String),
     /// The key guide was closed: remember it was seen.
@@ -3337,6 +3338,13 @@ impl Shell {
                 vec![Effect::BrowseApks(None)]
             }
             RowId::AndroidStore => vec![Effect::AndroidOpenStore],
+            RowId::AndroidSettings
+                if !sys.android_restarting
+                    && !sys.android_repairing
+                    && !sys.android.keystore_broken =>
+            {
+                vec![Effect::AndroidOpenSettings]
+            }
             RowId::AndroidRestart if !sys.android_restarting && !sys.android_repairing => {
                 vec![Effect::AndroidRestart]
             }
