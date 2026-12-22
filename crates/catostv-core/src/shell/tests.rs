@@ -2507,7 +2507,7 @@ mod key_mapper_flow {
     }
 
     #[test]
-    fn new_key_picks_an_action_and_main_saves_it() {
+    fn new_key_picks_a_system_action_and_main_saves_it() {
         let f = Fixture::new();
         let mut s = Shell::new();
         let code = crate::cursor::KEY_CHANNELUP;
@@ -2519,26 +2519,40 @@ mod key_mapper_flow {
         assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 0 }));
         assert_eq!(
             s.overlay_len(s.overlay().unwrap(), &f.ctx()),
-            6,
+            2,
             "no Remove"
         );
         // A late press while the list shows is dropped.
         assert!(s.on_key_captured(code, &f.ctx()).is_empty());
-        assert_eq!(
-            press(
-                &mut s,
-                &f,
-                &[
-                    Action::Down,
-                    Action::Down,
-                    Action::Down,
-                    Action::Down,
-                    Action::Ok
-                ]
-            ),
-            vec![Effect::SaveKeyMapping(code, Some(Mapped::BrightnessUp))]
-        );
-        assert!(!s.key_mapper_open());
+        assert!(press(&mut s, &f, &[Action::Ok]).is_empty());
+        assert_eq!(mapper_step(&s), Some(&KeyStep::System { code, index: 0 }));
+        assert!(press(&mut s, &f, &[Action::Back]).is_empty());
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 0 }));
+
+        for (index, action) in [
+            Mapped::BrightnessUp,
+            Mapped::BrightnessDown,
+            Mapped::VolumeUp,
+            Mapped::VolumeDown,
+            Mapped::Mute,
+            Mapped::PowerMenu,
+            Mapped::Home,
+            Mapped::Quick,
+            Mapped::Back,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(press(&mut s, &f, &[Action::Ok]).is_empty());
+            press(&mut s, &f, &vec![Action::Down; index]);
+            assert_eq!(
+                press(&mut s, &f, &[Action::Ok]),
+                vec![Effect::SaveKeyMapping(code, Some(action))]
+            );
+            assert!(!s.key_mapper_open());
+            open(&mut s, &f);
+            s.on_key_captured(code, &f.ctx());
+        }
     }
 
     #[test]
@@ -2550,11 +2564,7 @@ mod key_mapper_flow {
         let code = supported()[0];
         open(&mut s, &f);
         s.on_key_captured(code, &f.ctx());
-        press(
-            &mut s,
-            &f,
-            &[Action::Down, Action::Down, Action::Down, Action::Ok],
-        );
+        press(&mut s, &f, &[Action::Down, Action::Ok]);
         assert_eq!(mapper_step(&s), Some(&KeyStep::Apps { code, index: 0 }));
         let names: Vec<&str> = key_mapper_apps(&f.ctx())
             .iter()
@@ -2563,7 +2573,7 @@ mod key_mapper_flow {
         assert_eq!(names, ["YouTube", "Spotify", "Moonlight", "Firefox"]);
         // Back returns to the actions, on Open app.
         press(&mut s, &f, &[Action::Back]);
-        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 3 }));
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 1 }));
         assert_eq!(
             press(&mut s, &f, &[Action::Ok, Action::Down, Action::Ok]),
             vec![Effect::SaveKeyMapping(
@@ -2574,7 +2584,7 @@ mod key_mapper_flow {
     }
 
     #[test]
-    fn mapped_key_needs_three_more_presses_then_can_be_removed() {
+    fn mapped_key_needs_three_presses_then_can_be_removed() {
         let mut f = Fixture::new();
         let (code, other) = (supported()[0], supported()[1]);
         f.prefs.key_map.insert(code, Mapped::Back);
@@ -2585,40 +2595,36 @@ mod key_mapper_flow {
             s.on_key_captured(code, &f.ctx()),
             vec![Effect::KeyCapture(true)]
         );
-        assert_eq!(mapper_step(&s), Some(&KeyStep::Confirm { code, left: 3 }));
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Confirm { code, left: 2 }));
         // Other keys are ignored.
         assert!(s.on_key_captured(other, &f.ctx()).is_empty());
         assert!(s.on_key_captured(unsupported(), &f.ctx()).is_empty());
-        s.on_key_captured(code, &f.ctx());
         s.on_key_captured(code, &f.ctx());
         assert_eq!(mapper_step(&s), Some(&KeyStep::Confirm { code, left: 1 }));
         assert_eq!(
             s.on_key_captured(code, &f.ctx()),
             vec![Effect::KeyCapture(false)]
         );
-        // On its current action, with Remove at the end.
-        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 2 }));
-        assert_eq!(s.overlay_len(s.overlay().unwrap(), &f.ctx()), 7);
+        assert_eq!(mapper_step(&s), Some(&KeyStep::Actions { code, index: 0 }));
+        assert_eq!(s.overlay_len(s.overlay().unwrap(), &f.ctx()), 3);
+        assert!(press(&mut s, &f, &[Action::Ok]).is_empty());
+        assert_eq!(
+            mapper_step(&s),
+            Some(&KeyStep::System {
+                code,
+                index: SYSTEM_KEY_ACTIONS.len() - 1
+            })
+        );
         assert!(
             press(&mut s, &f, &[Action::Ok]).is_empty(),
             "the same action again changes nothing"
         );
         open(&mut s, &f);
-        for _ in 0..4 {
+        for _ in 0..3 {
             s.on_key_captured(code, &f.ctx());
         }
         assert_eq!(
-            press(
-                &mut s,
-                &f,
-                &[
-                    Action::Down,
-                    Action::Down,
-                    Action::Down,
-                    Action::Down,
-                    Action::Ok
-                ]
-            ),
+            press(&mut s, &f, &[Action::Down, Action::Down, Action::Ok]),
             vec![Effect::SaveKeyMapping(code, None)]
         );
     }

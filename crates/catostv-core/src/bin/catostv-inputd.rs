@@ -25,19 +25,21 @@
 //!
 //! Key Mapper capture (`catostv_core::key_mapper`): while Settings → Key
 //! Mapper waits for a key (the shell keeps `$XDG_RUNTIME_DIR/catostv-key-capture`
-//! fresh) and CatosTV is in front, each fresh press (not a repeat) of a
-//! keyboard or remote is sent to the shell as `key-captured CODE`: the code
-//! of a key that can be mapped, or 0 for any other key. Nothing is held;
-//! arrows, OK and Back send nothing and keep working in the prompt, and
-//! the escape gesture is off meanwhile.
+//! fresh) and CatosTV is in front, inputd sends a fresh press to the shell
+//! as `key-captured CODE`. For Bluetooth remotes, inputd uses a virtual
+//! copy of the device to forward ordinary events and intercept the keys
+//! it captures or maps. Other remotes and keyboards use labwc bindings.
+//! Back, OK and the arrows keep working while the mapper is open.
 //!
 //! Privacy: this program can read every keystroke. It logs device names and
 //! Back-class gestures only, never other key codes, and keeps no key
 //! history beyond the gesture detector's state. In mouse mode the keys it
 //! passes on are written to the virtual keyboard and forgotten (only which
 //! keys are down right now is kept, to let go of them at the end). Key
-//! Mapper capture sends only codes of the few keys that can be mapped
-//! (never typing), and only while the prompt is open.
+//! Mapper capture sends key codes only while the prompt is open.
+
+#[path = "inputd/bluetooth.rs"]
+mod bluetooth;
 
 use catostv_core::cursor::{self, Click, Clicker, Dir, Motion, Role};
 use catostv_core::evdev::{self, DeviceMsg, ScanNotice, Watcher};
@@ -98,10 +100,13 @@ fn main() {
             }
         }
     }
-    let mut watcher = Watcher::new(dev_dir, sys_dir);
+    let mut watcher = Watcher::new(&dev_dir, &sys_dir);
     if list {
         print_devices(&watcher);
         return;
+    }
+    if !dry_run && let Err(e) = bluetooth::start(dev_dir.into(), sys_dir.into()) {
+        log(&format!("could not watch Bluetooth remotes: {e}"));
     }
     run(&mut watcher, dry_run);
 }

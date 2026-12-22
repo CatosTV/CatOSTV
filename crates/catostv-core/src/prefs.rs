@@ -132,7 +132,7 @@ pub struct UiPrefs {
     /// not listed follow `cursor::starts_on`.
     pub mouse_apps: Vec<(String, bool)>,
     /// Settings → Navigation & controllers → Key Mapper: remote key code → action.
-    /// Only keys [`crate::key_mapper::key_name`] supports are kept.
+    /// Includes evdev codes handled directly for Bluetooth remotes.
     pub key_map: BTreeMap<u16, crate::key_mapper::Action>,
 }
 
@@ -144,7 +144,9 @@ fn parse_key_map(v: &str) -> Option<(u16, crate::key_mapper::Action)> {
         Some(h) => u16::from_str_radix(h, 16).ok()?,
         None => code.parse().ok()?,
     };
-    crate::key_mapper::key_name(code)?;
+    if !crate::key_mapper::remote_key_supported(code) {
+        return None;
+    }
     Some((code, crate::key_mapper::Action::parse(action.trim())?))
 }
 
@@ -638,6 +640,7 @@ mod tests {
         let mut p = UiPrefs::default();
         p.key_map.insert(a, Action::Quick);
         p.key_map.insert(b, Action::App("org.videolan.VLC".into()));
+        p.key_map.insert(365, Action::BrightnessUp);
         assert_eq!(UiPrefs::from_conf(&p.to_conf()), p);
         // Reserved or unknown keys, unknown actions and junk are dropped.
         let reserved = (0..=0x2ffu16).find(|&c| key_name(c).is_none()).unwrap();

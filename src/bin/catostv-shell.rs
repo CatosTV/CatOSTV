@@ -1348,6 +1348,15 @@ impl ShellApp {
                         return;
                     }
                     Some(key_mapper::Action::Back) => ShellCommand::NavBack,
+                    Some(key_mapper::Action::VolumeUp) => ShellCommand::VolumeUp,
+                    Some(key_mapper::Action::VolumeDown) => ShellCommand::VolumeDown,
+                    Some(key_mapper::Action::Mute) => ShellCommand::Mute,
+                    Some(key_mapper::Action::PowerMenu) => {
+                        if appliance {
+                            let _ = compositor::show_shell_workspace(&mut SystemRunner, true);
+                        }
+                        ShellCommand::Power
+                    }
                     Some(
                         action @ (key_mapper::Action::BrightnessUp
                         | key_mapper::Action::BrightnessDown),

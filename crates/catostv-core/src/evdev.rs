@@ -76,7 +76,8 @@ pub const KEY_HOMEPAGE: u16 = 172;
 pub const BACK_KEYS: [u16; 3] = [KEY_ESC, KEY_BACKSPACE, KEY_BACK];
 
 /// One `struct input_event`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RawEvent {
     pub sec: i64,
     pub usec: i64,
@@ -204,6 +205,7 @@ pub struct DeviceInfo {
     /// Kernel device name, e.g. "AT Translated Set 2 keyboard".
     pub name: String,
     pub has_ev_key: bool,
+    pub bluetooth: bool,
     /// Which of [`BACK_KEYS`] the device can send.
     pub back_keys: Vec<u16>,
     /// Backspace on a typing keyboard is reserved for editing.
@@ -268,6 +270,7 @@ pub fn device_info(
         path,
         name: name.trim().to_string(),
         has_ev_key: has_key(&ev, EV_KEY),
+        bluetooth: false,
         back_keys: BACK_KEYS
             .into_iter()
             .filter(|&c| has_key(&keys, c))
@@ -304,13 +307,14 @@ pub fn scan_devices(dev_dir: &Path, sys_class_input: &Path) -> Vec<DeviceInfo> {
             let n = event_number(&id)?;
             let dev = sys_class_input.join(&id).join("device");
             let read = |rel: &str| std::fs::read_to_string(dev.join(rel)).unwrap_or_default();
-            let info = device_info(
+            let mut info = device_info(
                 &id,
                 e.path(),
                 &read("name"),
                 &read("capabilities/ev"),
                 &read("capabilities/key"),
             );
+            info.bluetooth = u16::from_str_radix(read("id/bustype").trim(), 16) == Ok(0x05);
             Some((n, info))
         })
         .collect();

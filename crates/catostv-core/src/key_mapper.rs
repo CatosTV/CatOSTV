@@ -1,8 +1,6 @@
-//! Key Mapper: spare remote and keyboard keys → CatosTV actions.
+//! Key codes, actions and settings for the remote Key Mapper.
 //!
-//! Settings → Key Mapper lets the user give a key nothing else uses (a
-//! remote's "Web" or "Favorites" key, F14 on a keyboard…) one action:
-//! Control Center, Home, Back or opening an app ([`Action`]).
+//! In Settings → Key Mapper, a key can run a system action or open an app.
 //!
 //! How a mapped key works:
 //!
@@ -27,10 +25,12 @@
 //!   inputd. Arrows, OK and Back send nothing ([`capture_key`]): they keep
 //!   working in the prompt.
 //!
-//! Which keys can be mapped ([`KEYS`]) is a short allow list, not "anything
-//! unbound". A key is left out when CatosTV or its apps already use it, so
-//! a mapping can never take a key away from them or call a shortcut by
-//! itself:
+//! [`KEYS`] lists the distinct, unused XKB keysyms used by labwc bindings.
+//! Bluetooth remotes can also bind evdev codes directly in inputd, even
+//! when XKB treats two codes alike or gives a code no keysym. The mapper
+//! always keeps Back, OK and arrows available to navigate Settings.
+//!
+//! Keys left out of labwc bindings:
 //!
 //! * arrows, OK (Enter, Space, keypad Enter, KEY_OK, KEY_SELECT) and every
 //!   Back (Escape, Backspace, KEY_BACK, and KEY_EXIT, Back in mouse mode);
@@ -68,6 +68,10 @@ pub enum Action {
     Back,
     BrightnessUp,
     BrightnessDown,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PowerMenu,
     /// Open (or resume) the app with this id.
     App(String),
 }
@@ -78,6 +82,21 @@ const APP_PREFIX: &str = "app:";
 pub const MAX_APP_ID: usize = 512;
 
 impl Action {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Quick => "Quick Settings",
+            Self::Home => "Home",
+            Self::Back => "Back",
+            Self::BrightnessUp => "Brightness +",
+            Self::BrightnessDown => "Brightness −",
+            Self::VolumeUp => "Volume +",
+            Self::VolumeDown => "Volume −",
+            Self::Mute => "Mute",
+            Self::PowerMenu => "Power menu",
+            Self::App(_) => "Open app",
+        }
+    }
+
     /// Read [`Action::encode`]'s form back. Only the exact (canonical)
     /// encoding is accepted; surrounding whitespace is ignored.
     pub fn parse(s: &str) -> Option<Self> {
@@ -87,6 +106,10 @@ impl Action {
             "back" => Some(Self::Back),
             "brightness-up" => Some(Self::BrightnessUp),
             "brightness-down" => Some(Self::BrightnessDown),
+            "volume-up" => Some(Self::VolumeUp),
+            "volume-down" => Some(Self::VolumeDown),
+            "mute" => Some(Self::Mute),
+            "power-menu" => Some(Self::PowerMenu),
             s => {
                 let id = decode_id(s.strip_prefix(APP_PREFIX)?)?;
                 valid_app_id(&id).then_some(Self::App(id))
@@ -94,8 +117,7 @@ impl Action {
         }
     }
 
-    /// One token without spaces, for a settings file: `quick`, `home`,
-    /// `back` or `app:<id>` with every byte of the id other than
+    /// One token for a settings file. For `app:<id>`, every byte of the id other than
     /// `A-Z a-z 0-9 . _ - : + @` written as `%XX`.
     pub fn encode(&self) -> String {
         match self {
@@ -104,6 +126,10 @@ impl Action {
             Self::Back => "back".into(),
             Self::BrightnessUp => "brightness-up".into(),
             Self::BrightnessDown => "brightness-down".into(),
+            Self::VolumeUp => "volume-up".into(),
+            Self::VolumeDown => "volume-down".into(),
+            Self::Mute => "mute".into(),
+            Self::PowerMenu => "power-menu".into(),
             Self::App(id) => format!("{APP_PREFIX}{}", encode_id(id)),
         }
     }
@@ -228,6 +254,41 @@ fn find(code: u16) -> Option<&'static MappableKey> {
 /// key.
 pub fn key_name(code: u16) -> Option<&'static str> {
     find(code).map(|k| k.name)
+}
+
+/// Friendly names for common buttons handled directly by inputd.
+pub fn remote_key_name(code: u16) -> Option<&'static str> {
+    key_name(code).or(match code {
+        102 | 172 => Some("Home"),
+        113 => Some("Mute"),
+        114 => Some("Volume down"),
+        115 => Some("Volume up"),
+        116 => Some("Power"),
+        127 | 139 => Some("Menu"),
+        163 => Some("Next"),
+        164 => Some("Play / Pause"),
+        165 => Some("Previous"),
+        166 | 128 => Some("Stop"),
+        168 => Some("Rewind"),
+        171 => Some("Quick Settings"),
+        200 | 207 => Some("Play"),
+        201 => Some("Pause"),
+        208 => Some("Fast forward"),
+        217 => Some("Search"),
+        224 => Some("Brightness down"),
+        225 => Some("Brightness up"),
+        365 => Some("TV Guide"),
+        377 => Some("TV"),
+        393 => Some("Video"),
+        395 => Some("List"),
+        _ => None,
+    })
+}
+
+pub fn remote_key_supported(code: u16) -> bool {
+    matches!(code, 1..=0x2ff)
+        && !PROMPT_KEYS.contains(&code)
+        && !matches!(code, 0x110..=0x117 | 0x140..=0x14f | 0x220..=0x223)
 }
 
 /// The keysym labwc binds for a key that can be mapped.
@@ -478,7 +539,7 @@ pub fn apply(r: &mut dyn Runner, config: &Path, map: &BTreeMap<u16, Action>) -> 
 /// The bindings for `map`, between the markers (pure; see [`apply`]).
 pub fn with_mapped_keys(xml: &str, map: &BTreeMap<u16, Action>) -> Result<String> {
     for (&code, action) in map {
-        if keysym(code).is_none() {
+        if !remote_key_supported(code) {
             return Err(Error::msg(format!("Key {code} cannot be mapped")));
         }
         if !action.is_valid() {
@@ -507,8 +568,10 @@ pub fn with_mapped_keys(xml: &str, map: &BTreeMap<u16, Action>) -> Result<String
         None => masked.clone(),
     };
     let taken = keybind_keys(&outside);
-    for &code in map.keys() {
-        let sym = keysym(code).unwrap_or_default();
+    for (&code, sym) in map
+        .keys()
+        .filter_map(|code| keysym(*code).map(|sym| (code, sym)))
+    {
         if taken.iter().any(|k| k.eq_ignore_ascii_case(sym)) {
             let name = key_name(code).unwrap_or(sym);
             return Err(Error::msg(format!(
@@ -525,7 +588,7 @@ pub fn with_mapped_keys(xml: &str, map: &BTreeMap<u16, Action>) -> Result<String
             let to = ends[0];
             out.replace_range(from..to, &body);
         }
-        None if map.is_empty() => {}
+        None if !map.keys().any(|&code| keysym(code).is_some()) => {}
         None => {
             let line = xml[..close].rfind('\n').map_or(0, |i| i + 1);
             let (at, indent, tail) = if xml[line..close].trim().is_empty() {
@@ -686,6 +749,10 @@ mod tests {
             Action::Back,
             Action::BrightnessUp,
             Action::BrightnessDown,
+            Action::VolumeUp,
+            Action::VolumeDown,
+            Action::Mute,
+            Action::PowerMenu,
             Action::App("org.jellyfin.JellyfinDesktop".into()),
             Action::App("waydroid.com.example.tv".into()),
             Action::App("my app/with spaces%and=signs".into()),
@@ -769,11 +836,13 @@ mod tests {
     }
 
     #[test]
-    fn f13_shares_the_control_center_keysym_and_cannot_be_mapped() {
+    fn bluetooth_codes_do_not_override_labwc_shortcuts() {
         assert_eq!(key_name(183), None);
         assert_eq!(keysym(183), None);
         assert_eq!(capture_key(183), CaptureKey::Ineligible);
-        assert!(with_mapped_keys(SHIPPED, &map(&[(183, Action::Home)])).is_err());
+        let xml = with_mapped_keys(SHIPPED, &map(&[(183, Action::Home)])).unwrap();
+        assert!(!xml.contains("mapped-key 183"));
+        assert!(remote_key_supported(183));
         // F19, F20, F24 neither.
         for code in [189, 190, 194] {
             assert_eq!(key_name(code), None, "{code}");
@@ -929,7 +998,7 @@ mod tests {
         ] {
             assert!(with_mapped_keys(&bad, &m).is_err(), "{bad}");
         }
-        assert!(with_mapped_keys(SHIPPED, &map(&[(30, Action::Home)])).is_err());
+        assert!(with_mapped_keys(SHIPPED, &map(&[(158, Action::Home)])).is_err());
         assert!(with_mapped_keys(SHIPPED, &map(&[(148, Action::App(String::new()))])).is_err());
     }
 
@@ -965,7 +1034,7 @@ mod tests {
 
         // A refused map writes nothing.
         let mut r = FakeRunner::new();
-        assert!(apply(&mut r, &rc, &map(&[(30, Action::Home)])).is_err());
+        assert!(apply(&mut r, &rc, &map(&[(158, Action::Home)])).is_err());
         assert!(r.seen.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }

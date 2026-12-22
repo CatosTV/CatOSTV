@@ -61,7 +61,7 @@ pub enum ShellCommand {
     /// for one: the code of a key that can be mapped, or
     /// [`crate::key_mapper::INELIGIBLE`] (0) for any key that cannot.
     KeyCaptured(u16),
-    /// labwc ran a Key Mapper binding (`catostv-ctl mapped-key CODE`).
+    /// A mapped button was released in inputd or labwc.
     MappedKey(u16),
 }
 
@@ -139,7 +139,7 @@ impl ShellCommand {
     /// `MappedKey` from `catostv-ctl mapped-key CODE`'s argument.
     pub fn mapped_key(code: &str) -> Option<Self> {
         parse_code(code)
-            .filter(|&c| crate::key_mapper::key_name(c).is_some())
+            .filter(|&c| crate::key_mapper::remote_key_supported(c))
             .map(Self::MappedKey)
     }
 
@@ -167,7 +167,7 @@ impl ShellCommand {
         match name {
             "key-captured" => parse_code(code)
                 .filter(|&c| {
-                    c == crate::key_mapper::INELIGIBLE || crate::key_mapper::key_name(c).is_some()
+                    c == crate::key_mapper::INELIGIBLE || crate::key_mapper::remote_key_supported(c)
                 })
                 .map(Self::KeyCaptured),
             "mapped-key" => Self::mapped_key(code),
@@ -287,8 +287,10 @@ mod tests {
         for c in [
             KeyCaptured(148),
             KeyCaptured(0),
+            KeyCaptured(365),
             MappedKey(148),
             MappedKey(226),
+            MappedKey(365),
         ] {
             assert!(c.has_code());
             assert_eq!(ShellCommand::parse(&c.encode()), Some(c), "{}", c.encode());
@@ -305,8 +307,8 @@ mod tests {
             "mapped-key",
             "mapped-key ",
             "mapped-key 0",   // the "cannot be mapped" marker is not a key
-            "mapped-key 30",  // a letter
-            "mapped-key 183", // F13: Control Center's keysym
+            "mapped-key 158", // Back stays available for navigation.
+            "mapped-key 768", // beyond KEY_MAX
             "mapped-key 0148",
             "mapped-key +148",
             "mapped-key -148",
@@ -318,7 +320,7 @@ mod tests {
             "mapped-key 0x94",
             "mapped-key 1e2",
             "key-captured",
-            "key-captured 30", // typing never travels
+            "key-captured 768",
             "key-captured 00",
             "key-captured 158",
             "home 1",
@@ -327,7 +329,7 @@ mod tests {
         ] {
             assert_eq!(ShellCommand::parse(bad), None, "{bad:?}");
         }
-        for bad in ["", "0", "30", "0148", " 148", "148 ", "65536"] {
+        for bad in ["", "0", "158", "0148", " 148", "148 ", "65536"] {
             assert_eq!(ShellCommand::mapped_key(bad), None, "{bad:?}");
         }
     }
@@ -357,7 +359,7 @@ mod tests {
         send_to(&path, ShellCommand::KeyCaptured(148)).unwrap();
         UnixDatagram::unbound()
             .unwrap()
-            .send_to(b"mapped-key 30", &path)
+            .send_to(b"mapped-key 158", &path)
             .unwrap();
         send_to(&path, ShellCommand::KeyCaptured(0)).unwrap();
         send_to(&path, ShellCommand::MappedKey(226)).unwrap();

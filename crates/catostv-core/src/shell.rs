@@ -803,13 +803,13 @@ pub const CONFIRM_ITEMS: [ConfirmItem; 2] = [ConfirmItem::Keep, ConfirmItem::Rev
 /// calls [`Shell::on_key_capture_timeout`].
 pub const KEY_CAPTURE_SECS: u64 = 20;
 
-/// Further presses of an already mapped key that confirm changing it.
+/// Total presses of an already mapped key that confirm changing it.
 pub const KEY_REBIND_PRESSES: u8 = 3;
 
 /// Settings → Navigation & controllers → Key Mapper: one step at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyStep {
-    /// "Press a spare remote button" (capture on). `unsupported`: the last key
+    /// "Press the key you want to map" (capture on). `unsupported`: the last key
     /// pressed can't be mapped.
     Capture { unsupported: bool },
     /// `code` is mapped already: `left` more presses of it open its
@@ -817,6 +817,8 @@ pub enum KeyStep {
     Confirm { code: u16, left: u8 },
     /// What `code` does (capture off).
     Actions { code: u16, index: usize },
+    /// Which system action `code` runs.
+    System { code: u16, index: usize },
     /// Which app `code` opens: index into [`key_mapper_apps`].
     Apps { code: u16, index: usize },
 }
@@ -831,55 +833,48 @@ impl KeyStep {
 /// The Key Mapper's action list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyChoice {
-    Quick,
-    Home,
-    Back,
+    System,
     App,
-    BrightnessUp,
-    BrightnessDown,
     Remove,
 }
 
 impl KeyChoice {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Quick => "Quick Settings",
-            Self::Home => "Home",
-            Self::Back => "Back",
+            Self::System => "System actions",
             Self::App => "Open app",
-            Self::BrightnessUp => "Brightness up",
-            Self::BrightnessDown => "Brightness down",
             Self::Remove => "Remove mapping",
         }
     }
 
     pub fn of(action: &key_mapper::Action) -> Self {
         match action {
-            key_mapper::Action::Quick => Self::Quick,
-            key_mapper::Action::Home => Self::Home,
-            key_mapper::Action::Back => Self::Back,
             key_mapper::Action::App(_) => Self::App,
-            key_mapper::Action::BrightnessUp => Self::BrightnessUp,
-            key_mapper::Action::BrightnessDown => Self::BrightnessDown,
+            _ => Self::System,
         }
     }
 }
 
 /// The actions offered for a key; a mapped key can also be cleared.
-pub fn key_choices(mapped: bool) -> Vec<KeyChoice> {
-    let mut v = vec![
-        KeyChoice::Quick,
-        KeyChoice::Home,
-        KeyChoice::Back,
-        KeyChoice::App,
-        KeyChoice::BrightnessUp,
-        KeyChoice::BrightnessDown,
-    ];
+pub fn key_choices(mapped: bool) -> &'static [KeyChoice] {
     if mapped {
-        v.push(KeyChoice::Remove);
+        &[KeyChoice::System, KeyChoice::App, KeyChoice::Remove]
+    } else {
+        &[KeyChoice::System, KeyChoice::App]
     }
-    v
 }
+
+pub const SYSTEM_KEY_ACTIONS: &[key_mapper::Action] = &[
+    key_mapper::Action::BrightnessUp,
+    key_mapper::Action::BrightnessDown,
+    key_mapper::Action::VolumeUp,
+    key_mapper::Action::VolumeDown,
+    key_mapper::Action::Mute,
+    key_mapper::Action::PowerMenu,
+    key_mapper::Action::Home,
+    key_mapper::Action::Quick,
+    key_mapper::Action::Back,
+];
 
 /// The apps a key can open: installed and visible (hidden apps stay
 /// behind their PIN).
@@ -1057,9 +1052,11 @@ impl Overlay {
         match self {
             Overlay::HiddenPin(entry) => Some(&mut entry.index),
             Overlay::HiddenApps { index } | Overlay::HiddenAppOptions { index, .. } => Some(index),
-            Overlay::KeyMapper(KeyStep::Actions { index, .. } | KeyStep::Apps { index, .. }) => {
-                Some(index)
-            }
+            Overlay::KeyMapper(
+                KeyStep::Actions { index, .. }
+                | KeyStep::System { index, .. }
+                | KeyStep::Apps { index, .. },
+            ) => Some(index),
             Overlay::KeyMapper(KeyStep::Capture { .. } | KeyStep::Confirm { .. }) => None,
             Overlay::Quick { index }
             | Overlay::AppOptions { index, .. }
@@ -1723,6 +1720,7 @@ impl Shell {
             Overlay::KeyMapper(KeyStep::Actions { code, .. }) => {
                 key_choices(ctx.prefs.key_map.contains_key(code)).len()
             }
+            Overlay::KeyMapper(KeyStep::System { .. }) => SYSTEM_KEY_ACTIONS.len(),
             Overlay::KeyMapper(KeyStep::Apps { .. }) => key_mapper_apps(ctx).len().max(1),
             Overlay::AppUpdateNotes { app, .. } => ctx
                 .sys
@@ -2167,12 +2165,12 @@ impl Shell {
         if let Some(Overlay::KeyMapper(step)) = self.overlays.last_mut() {
             match step {
                 KeyStep::Capture { unsupported } => {
-                    if key_mapper::key_name(code).is_none() {
+                    if !key_mapper::remote_key_supported(code) {
                         *unsupported = true;
                     } else if mapped.is_some() {
                         *step = KeyStep::Confirm {
                             code,
-                            left: KEY_REBIND_PRESSES,
+                            left: KEY_REBIND_PRESSES - 1,
                         };
                         new_window = true;
                     } else {
@@ -3362,7 +3360,6 @@ impl Shell {
                 vec![Effect::PadCapture(true)]
             }
             RowId::PadBindReset => vec![Effect::ClearPadBindings],
-            // Straight to "Press a spare remote button"; `handle` turns capture on.
             RowId::KeyMapper => {
                 self.overlays
                     .push(Overlay::KeyMapper(KeyStep::Capture { unsupported: false }));
@@ -4217,7 +4214,13 @@ impl Shell {
                 let Some(choice) = key_choices(current.is_some()).get(index).copied() else {
                     return vec![];
                 };
-                let new = match choice {
+                let next = match choice {
+                    KeyChoice::System => {
+                        let index = current
+                            .and_then(|a| SYSTEM_KEY_ACTIONS.iter().position(|item| item == a))
+                            .unwrap_or(0);
+                        KeyStep::System { code, index }
+                    }
                     KeyChoice::App => {
                         let index = match current {
                             Some(key_mapper::Action::App(id)) => key_mapper_apps(ctx)
@@ -4226,36 +4229,40 @@ impl Shell {
                                 .unwrap_or(0),
                             _ => 0,
                         };
-                        self.overlays.pop();
-                        self.overlays
-                            .push(Overlay::KeyMapper(KeyStep::Apps { code, index }));
-                        return vec![];
+                        KeyStep::Apps { code, index }
                     }
-                    KeyChoice::Remove => None,
-                    KeyChoice::Quick => Some(key_mapper::Action::Quick),
-                    KeyChoice::Home => Some(key_mapper::Action::Home),
-                    KeyChoice::Back => Some(key_mapper::Action::Back),
-                    KeyChoice::BrightnessUp => Some(key_mapper::Action::BrightnessUp),
-                    KeyChoice::BrightnessDown => Some(key_mapper::Action::BrightnessDown),
+                    KeyChoice::Remove => {
+                        self.overlays.pop();
+                        return vec![Effect::SaveKeyMapping(code, None)];
+                    }
+                };
+                self.overlays.push(Overlay::KeyMapper(next));
+                vec![]
+            }
+            Overlay::KeyMapper(KeyStep::System { code, index }) => {
+                if action == Action::Back {
+                    self.overlays.pop();
+                    return vec![];
+                }
+                if vertical(index) || !is_ok {
+                    return vec![];
+                }
+                let code = *code;
+                let Some(new) = SYSTEM_KEY_ACTIONS.get(*index) else {
+                    return vec![];
                 };
                 self.overlays.pop();
-                if new.as_ref() == current {
+                self.overlays.pop();
+                if ctx.prefs.key_map.get(&code) == Some(new) {
                     vec![]
                 } else {
-                    vec![Effect::SaveKeyMapping(code, new)]
+                    vec![Effect::SaveKeyMapping(code, Some(new.clone()))]
                 }
             }
             Overlay::KeyMapper(KeyStep::Apps { code, index }) => {
                 let code = *code;
                 if action == Action::Back {
-                    // Back to the actions, on "Open app".
-                    let index = key_choices(ctx.prefs.key_map.contains_key(&code))
-                        .iter()
-                        .position(|&k| k == KeyChoice::App)
-                        .unwrap_or(0);
                     self.overlays.pop();
-                    self.overlays
-                        .push(Overlay::KeyMapper(KeyStep::Actions { code, index }));
                     return vec![];
                 }
                 if vertical(index) || !is_ok {
@@ -4265,6 +4272,7 @@ impl Shell {
                     return vec![];
                 };
                 let new = key_mapper::Action::App(app.entry.id.clone());
+                self.overlays.pop();
                 self.overlays.pop();
                 if ctx.prefs.key_map.get(&code) == Some(&new) {
                     vec![]

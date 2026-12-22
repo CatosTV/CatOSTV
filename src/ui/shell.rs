@@ -4113,102 +4113,84 @@ fn draw_overlay(c: &C, v: &ShellView, overlay: &Overlay) {
     }
 }
 
-/// Settings → Navigation & controllers → Key Mapper. While it waits for a key: the
-/// prompt and one Cancel button (OK and Back both close it). Then the
-/// usual compact lists: the actions, and the apps for "Open app".
 fn draw_key_mapper(c: &C, v: &ShellView, step: &shell::KeyStep) {
-    use catostv_core::key_mapper::{Action, key_name};
+    use catostv_core::key_mapper::{Action, remote_key_name};
     use shell::{KeyChoice, KeyStep};
     let ctx = v.ctx;
-    let key = |code: u16| tr(key_name(code).unwrap_or("Key"));
+    let key = |code: u16| {
+        remote_key_name(code).map_or_else(|| tr("Key %1").replace("%1", &code.to_string()), tr)
+    };
     // What the key does now; an app by its name (hidden apps stay unnamed).
     let current = |code: u16| {
         ctx.prefs.key_map.get(&code).map(|a| match a {
             Action::App(id) => {
                 shell::key_app_name(id, ctx).map_or_else(|| tr("Open app"), str::to_owned)
             }
-            a => tr(KeyChoice::of(a).label()),
+            a => tr(a.label()),
         })
     };
+    let width = 560.0;
     match step {
         KeyStep::Capture { .. } | KeyStep::Confirm { .. } => {
-            let w = 560.0;
-            let m = widgets::modal(c, w, 300.0);
+            let m = widgets::modal(c, width, 228.0);
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let cx = mx + w / 2.0;
-            icons::draw(c, "remote", cx, my + 76.0, 22.0, theme::accent());
-            let (title, line, warn) = match step {
+            let (title, prompt, warn) = match step {
                 KeyStep::Confirm { code, left } => (
                     tr("%1 is set to %2")
                         .replace("%1", &key(*code))
                         .replace("%2", &current(*code).unwrap_or_default()),
                     if *left == 1 {
-                        tr("Press it once more to change it")
+                        tr("Press %1 once more to change it").replace("%1", &key(*code))
                     } else {
-                        tr("Press it %1 more times to change it").replace("%1", &left.to_string())
+                        tr("Press %1 twice more to change it").replace("%1", &key(*code))
                     },
                     false,
                 ),
-                KeyStep::Capture { unsupported: true } => (
-                    tr("This button can't be mapped"),
-                    tr("Try Help, Info, or a color button."),
-                    true,
-                ),
-                _ => (
-                    tr("Press a spare remote button"),
-                    tr("Try Help, Info, or a color button. Back cancels."),
-                    false,
-                ),
+                KeyStep::Capture { unsupported: true } => {
+                    (tr("Key Mapper"), tr("This key can't be mapped"), true)
+                }
+                _ => (tr("Key Mapper"), tr("Press the key you want to map"), false),
             };
+            let y = modal_header(c, mx, my, Some("remote"), &title, width);
             c.text(
-                cx,
-                my + 140.0,
-                Align2::CENTER_CENTER,
-                &c.fit(&title, w - 72.0, 22.0, Weight::Semibold),
-                22.0,
-                theme::text(),
-                Weight::Semibold,
-            );
-            c.text(
-                cx,
-                my + 174.0,
-                Align2::CENTER_CENTER,
-                &c.fit(&line, w - 72.0, 14.0, Weight::Regular),
-                14.0,
+                mx + 36.0,
+                y + 12.0,
+                Align2::LEFT_CENTER,
+                &c.fit(&prompt, width - 72.0, 18.0, Weight::Regular),
+                18.0,
                 if warn {
                     theme::rgb(theme::WARNING)
                 } else {
-                    theme::text3()
+                    theme::text()
                 },
                 Weight::Regular,
             );
+            let rect = c.r(mx + 32.0, my + 144.0, 144.0, 52.0);
             let t = focus_t(c, "key-mapper-cancel", true);
-            let rect = c.r(cx - 108.0, my + 214.0, 216.0, 52.0);
-            widgets::button(c, rect, &tr("Cancel"), ButtonStyle::Primary, t);
+            widgets::button(c, rect, &tr("Cancel"), ButtonStyle::Secondary, t);
             c.hit(rect, Target::Item(0));
         }
         KeyStep::Actions { code, index } => {
             let mapped = ctx.prefs.key_map.get(code);
             let choices = shell::key_choices(mapped.is_some());
-            let width = 500.0;
-            let m = widgets::modal(c, width, list_modal_h(choices.len(), 5));
+            let visible = choices.len();
+            let m = widgets::modal(c, width, list_modal_h(visible, visible));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
-            let y = modal_header(c, mx, my, Some("remote"), &key(*code), width);
+            let title = tr("Map %1").replace("%1", &key(*code));
+            let y = modal_header(c, mx, my, Some("remote"), &title, width);
             let labels: Vec<String> = choices.iter().map(|k| tr(k.label())).collect();
             let now = mapped.map(KeyChoice::of);
             let l_current = current(*code).unwrap_or_default();
-            let l_mark = tr("Current");
             let rows: Vec<ListRow> = choices
                 .iter()
                 .zip(&labels)
                 .map(|(&k, label)| ListRow {
-                    value: match (now, k) {
-                        // "Open app" names the app it opens now.
-                        (Some(KeyChoice::App), KeyChoice::App) => &l_current,
-                        (Some(n), k) if n == k => &l_mark,
-                        _ => "",
+                    value: if now == Some(k) { &l_current } else { "" },
+                    kind: match k {
+                        KeyChoice::System | KeyChoice::App => Some(RowKind::Action),
+                        KeyChoice::Remove => None,
                     },
                     ..ListRow::simple(label)
                 })
@@ -4221,12 +4203,46 @@ fn draw_key_mapper(c: &C, v: &ShellView, step: &shell::KeyStep) {
                 width - 64.0,
                 &rows,
                 *index,
-                5,
+                visible,
+            );
+        }
+        KeyStep::System { code, index } => {
+            let actions = shell::SYSTEM_KEY_ACTIONS;
+            let visible = actions.len();
+            let m = widgets::modal(c, width, list_modal_h(visible, visible));
+            c.hit(m, Target::Item(usize::MAX));
+            let (mx, my) = c.to_design(m.min);
+            let title = tr(KeyChoice::System.label());
+            let y = modal_header(c, mx, my, Some("gear"), &title, width);
+            status_line(c, mx + 36.0, y - 18.0, &key(*code));
+            let labels: Vec<String> = actions.iter().map(|a| tr(a.label())).collect();
+            let mapped = ctx.prefs.key_map.get(code);
+            let l_current = tr("Current");
+            let rows: Vec<ListRow> = actions
+                .iter()
+                .zip(&labels)
+                .map(|(action, label)| ListRow {
+                    value: if mapped == Some(action) {
+                        &l_current
+                    } else {
+                        ""
+                    },
+                    ..ListRow::simple(label)
+                })
+                .collect();
+            modal_list(
+                c,
+                "key-system-actions",
+                mx + 32.0,
+                y,
+                width - 64.0,
+                &rows,
+                *index,
+                visible,
             );
         }
         KeyStep::Apps { code, index } => {
             let apps = shell::key_mapper_apps(ctx);
-            let width = 560.0;
             let m = widgets::modal(c, width, list_modal_h(apps.len(), 7));
             c.hit(m, Target::Item(usize::MAX));
             let (mx, my) = c.to_design(m.min);
