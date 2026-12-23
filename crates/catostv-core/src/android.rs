@@ -709,7 +709,7 @@ pub fn is_booted() -> bool {
 /// The Play Store and real apps stay.
 pub fn is_hidden_package(pkg: &str) -> bool {
     let p = pkg.to_ascii_lowercase();
-    if p == "com.android.vending" {
+    if p == "com.android.vending" || p == "com.android.tv.settings" {
         return false;
     }
     const HIDDEN_PARTS: &[&str] = &[
@@ -2561,6 +2561,8 @@ NAME="sr0" KNAME="sr0" PATH="/dev/sr0" PKNAME="" TYPE="rom" SIZE="1073741312" RO
         assert!(!apps[1].tv_only() && !apps[2].tv_only() && !apps[3].tv_only());
         assert!(sync_tv_desktops(home, &apps, true));
         assert!(is_tv_only(home, "org.smarttube.stable"));
+        assert!(!is_hidden_package("com.android.tv.settings"));
+        assert!(!is_hidden_package("com.android.vending"));
         // Phone-launcher apps get a file too, and keep it when Waydroid
         // publishes its own (which vanishes with every session).
         assert!(is_tv_only(home, "com.aurora.store"));
